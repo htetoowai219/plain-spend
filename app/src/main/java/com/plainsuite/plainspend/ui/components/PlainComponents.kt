@@ -1,0 +1,610 @@
+package com.plainsuite.plainspend.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.plainsuite.plainspend.data.model.ExpenseCategory
+import com.plainsuite.plainspend.ui.theme.PlainMotion
+import com.plainsuite.plainspend.ui.theme.PlainShapes
+import com.plainsuite.plainspend.ui.theme.PlainSpacing
+import com.plainsuite.plainspend.ui.theme.PlainTheme
+import com.plainsuite.plainspend.util.AmountFormatter
+
+@Composable
+fun PlainTopBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    navigationIcon: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(
+                start = PlainSpacing.pageMargin,
+                end = PlainSpacing.pageMargin,
+                top = PlainSpacing.xl,
+                bottom = PlainSpacing.lg
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.md)
+        ) {
+            if (navigationIcon != null) {
+                navigationIcon()
+            }
+            Text(
+                text = title,
+                style = typography.headlineMd,
+                color = colors.onBackground
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.xs),
+            content = actions
+        )
+    }
+}
+
+@Composable
+fun PlainIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = PlainTheme.colors.mutedText,
+    size: Dp = 36.dp,
+    iconSize: Dp = 20.dp
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(PlainShapes.md)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+fun PlainFab(
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector = PlainIcons.Plus
+) {
+    val colors = PlainTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(48.dp),
+        shape = PlainShapes.md,
+        color = colors.actionSolid,
+        contentColor = colors.onActionSolid,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun PlainCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = PlainShapes.lg,
+    borderColor: Color = PlainTheme.colors.border,
+    backgroundColor: Color = PlainTheme.colors.surface,
+    contentPadding: PaddingValues = PaddingValues(PlainSpacing.lg),
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = PlainTheme.colors
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = backgroundColor,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        val columnModifier = if (onClick != null) {
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(contentPadding)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .padding(contentPadding)
+        }
+        Column(modifier = columnModifier, content = content)
+    }
+}
+
+@Composable
+fun PlainFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colors.surface else colors.background,
+        animationSpec = tween(PlainMotion.STATE_CHANGE_MS),
+        label = "pillBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.border,
+        animationSpec = tween(PlainMotion.STATE_CHANGE_MS),
+        label = "pillBorder"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.mutedText,
+        animationSpec = tween(PlainMotion.STATE_CHANGE_MS),
+        label = "pillText"
+    )
+
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(PlainShapes.full)
+            .background(bgColor)
+            .border(1.dp, borderColor, PlainShapes.full)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = PlainSpacing.md),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = typography.labelMd,
+            color = textColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun PlainPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 48.dp
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(height),
+        shape = PlainShapes.md,
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.actionSolid,
+            contentColor = colors.onActionSolid,
+            disabledContainerColor = colors.border,
+            disabledContentColor = colors.mutedText
+        ),
+        contentPadding = PaddingValues(horizontal = PlainSpacing.xl)
+    ) {
+        Text(text = text, style = typography.titleMd)
+    }
+}
+
+@Composable
+fun PlainSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 44.dp
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(height),
+        shape = PlainShapes.md,
+        border = BorderStroke(1.dp, colors.border),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = colors.surface,
+            contentColor = colors.onSurface
+        ),
+        contentPadding = PaddingValues(horizontal = PlainSpacing.lg)
+    ) {
+        Text(text = text, style = typography.labelMd)
+    }
+}
+
+@Composable
+fun PlainProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = 2.dp,
+    fillColor: Color = PlainTheme.colors.primary,
+    trackColor: Color = PlainTheme.colors.border
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(PlainShapes.full)
+            .background(trackColor)
+    ) {
+        if (clamped > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clamped)
+                    .fillMaxHeight()
+                    .clip(PlainShapes.full)
+                    .background(fillColor)
+            )
+        }
+    }
+}
+
+@Composable
+fun PlainDivider(modifier: Modifier = Modifier) {
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(PlainTheme.colors.border)
+    )
+}
+
+@Composable
+fun PlainTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    textStyle: TextStyle = PlainTheme.typography.bodySm,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeAction: () -> Unit = {}
+) {
+    val colors = PlainTheme.colors
+    var isFocused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (isFocused) colors.primary else colors.border,
+        animationSpec = tween(PlainMotion.STATE_CHANGE_MS),
+        label = "textFieldBorder"
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(PlainShapes.md)
+            .background(colors.background)
+            .border(1.dp, borderColor, PlainShapes.md)
+            .padding(horizontal = PlainSpacing.lg),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (value.isEmpty()) {
+            Text(
+                text = placeholder,
+                style = textStyle,
+                color = colors.mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = textStyle.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = keyboardType,
+                imeAction = imeAction
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = { onImeAction() }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { isFocused = it.isFocused }
+        )
+    }
+}
+
+@Composable
+fun PlainModalSheet(
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = PlainTheme.colors
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background.copy(alpha = 0.90f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismissRequest
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(
+                        androidx.compose.foundation.shape.RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp
+                        )
+                    )
+                    .background(colors.surface)
+                    .border(
+                        width = 1.dp,
+                        color = colors.border,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp
+                        )
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(
+                        start = PlainSpacing.pageMargin,
+                        end = PlainSpacing.pageMargin,
+                        top = PlainSpacing.md,
+                        bottom = PlainSpacing.xl
+                    ),
+                content = {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(32.dp)
+                            .height(4.dp)
+                            .clip(PlainShapes.full)
+                            .background(colors.border)
+                    )
+                    Spacer(modifier = Modifier.height(PlainSpacing.lg))
+                    content()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun PlainFlatDialog(
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val colors = PlainTheme.colors
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background.copy(alpha = 0.90f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismissRequest
+                )
+                .padding(PlainSpacing.pageMargin),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(PlainShapes.lg)
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, PlainShapes.lg)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(PlainSpacing.lg),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+fun PlainMonospaceKeypad(
+    onKeyPress: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    val rows = remember {
+        listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf(".", "0", "BACKSPACE")
+        )
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
+    ) {
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
+            ) {
+                row.forEach { key ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(PlainShapes.md)
+                            .background(colors.background)
+                            .clickable(role = Role.Button) { onKeyPress(key) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (key == "BACKSPACE") {
+                            Icon(
+                                imageVector = PlainIcons.Backspace,
+                                contentDescription = "Backspace",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Text(
+                                text = key,
+                                style = typography.monoTitle,
+                                color = colors.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FormattedCurrencyText(
+    amount: Double,
+    currencyUnit: String,
+    numberStyle: TextStyle,
+    unitStyle: TextStyle,
+    numberColor: Color = PlainTheme.colors.onSurface,
+    unitColor: Color = PlainTheme.colors.mutedText,
+    modifier: Modifier = Modifier,
+    prefix: String = ""
+) {
+    val formatted = remember(amount) { AmountFormatter.formatNumber(amount) }
+    val annotated = remember(prefix, formatted, currencyUnit, numberColor, unitColor) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = numberColor)) {
+                append(prefix)
+                append(formatted)
+            }
+            append(" ")
+            withStyle(
+                SpanStyle(
+                    color = unitColor,
+                    fontSize = unitStyle.fontSize,
+                    fontWeight = unitStyle.fontWeight,
+                    fontFamily = unitStyle.fontFamily
+                )
+            ) {
+                append(currencyUnit)
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = numberStyle,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+fun ExpenseCategory.iconVector(): ImageVector = when (this) {
+    ExpenseCategory.COFFEE -> PlainIcons.Coffee
+    ExpenseCategory.FOOD -> PlainIcons.Food
+    ExpenseCategory.TRANSPORT -> PlainIcons.Transport
+    ExpenseCategory.GROCERIES -> PlainIcons.Groceries
+    ExpenseCategory.BILLS -> PlainIcons.Bills
+    ExpenseCategory.MISC -> PlainIcons.Misc
+}

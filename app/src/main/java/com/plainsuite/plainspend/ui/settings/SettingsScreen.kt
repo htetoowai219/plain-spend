@@ -1,0 +1,592 @@
+package com.plainsuite.plainspend.ui.settings
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plainsuite.plainspend.R
+import com.plainsuite.plainspend.data.portability.ExportFormat
+import com.plainsuite.plainspend.data.preferences.PreferencesRepository
+import com.plainsuite.plainspend.ui.components.MonthlyLimitDialog
+import com.plainsuite.plainspend.ui.components.PlainCard
+import com.plainsuite.plainspend.ui.components.PlainFilterPill
+import com.plainsuite.plainspend.ui.components.PlainFlatDialog
+import com.plainsuite.plainspend.ui.components.PlainIconButton
+import com.plainsuite.plainspend.ui.components.PlainIcons
+import com.plainsuite.plainspend.ui.components.PlainPrimaryButton
+import com.plainsuite.plainspend.ui.components.PlainSecondaryButton
+import com.plainsuite.plainspend.ui.components.PlainTextField
+import com.plainsuite.plainspend.ui.components.PlainTopBar
+import com.plainsuite.plainspend.ui.theme.PlainShapes
+import com.plainsuite.plainspend.ui.theme.PlainSpacing
+import com.plainsuite.plainspend.ui.theme.PlainTheme
+import com.plainsuite.plainspend.util.AmountFormatter
+import kotlinx.coroutines.delay
+
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+
+    var showCurrencyPicker by rememberSaveable { mutableStateOf(false) }
+    var showLimitDialog by rememberSaveable { mutableStateOf(false) }
+    var showExportFormatDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingExportFormat by rememberSaveable { mutableStateOf(ExportFormat.CSV) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportRecords(context.contentResolver, uri, ExportFormat.CSV)
+        }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportRecords(context.contentResolver, uri, ExportFormat.JSON)
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importRecords(context.contentResolver, uri)
+        }
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        if (snackbarMessage != null) {
+            delay(3_000L)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            PlainTopBar(
+                title = "Settings",
+                navigationIcon = {
+                    PlainIconButton(
+                        icon = PlainIcons.Back,
+                        contentDescription = "Back",
+                        onClick = onNavigateBack
+                    )
+                }
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = PlainSpacing.pageMargin,
+                        end = PlainSpacing.pageMargin,
+                        bottom = PlainSpacing.xxl
+                    ),
+                verticalArrangement = Arrangement.spacedBy(PlainSpacing.md)
+            ) {
+                // App Identity Card
+                PlainCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(PlainSpacing.lg)
+                    ) {
+                        Image(
+                            painter = painterResource(
+                                id = if (colors.isDark) {
+                                    R.drawable.ic_app_icon_dark
+                                } else {
+                                    R.drawable.ic_app_icon_light
+                                }
+                            ),
+                            contentDescription = "Plain Spend app icon",
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(PlainSpacing.xs)) {
+                            Text(
+                                text = "Plain Spend",
+                                style = typography.titleMd,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "v0.1.0 · Plain Suite",
+                                style = typography.monoSm,
+                                color = colors.mutedText
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(PlainSpacing.xs))
+
+                // Theme Segmented Toggle
+                PlainCard(
+                    contentPadding = PaddingValues(
+                        horizontal = PlainSpacing.lg,
+                        vertical = PlainSpacing.md
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Theme",
+                            style = typography.bodyMd,
+                            color = colors.onSurface
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(PlainShapes.full)
+                                .background(colors.background)
+                                .border(1.dp, colors.border, PlainShapes.full)
+                                .padding(PlainSpacing.xs),
+                            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.xs)
+                        ) {
+                            ThemePolarityPill(
+                                label = "Dark",
+                                selected = uiState.isDarkTheme,
+                                onClick = { viewModel.setDarkTheme(true) }
+                            )
+                            ThemePolarityPill(
+                                label = "Light",
+                                selected = !uiState.isDarkTheme,
+                                onClick = { viewModel.setDarkTheme(false) }
+                            )
+                        }
+                    }
+                }
+
+                // Currency Unit Selector
+                PlainCard(
+                    contentPadding = PaddingValues(
+                        horizontal = PlainSpacing.lg,
+                        vertical = PlainSpacing.md
+                    ),
+                    onClick = { showCurrencyPicker = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Currency Unit",
+                                style = typography.bodyMd,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "Applied across all amounts",
+                                style = typography.bodySm,
+                                color = colors.mutedText
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(PlainShapes.full)
+                                .background(colors.background)
+                                .border(1.dp, colors.border, PlainShapes.full)
+                                .padding(horizontal = PlainSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.xs)
+                        ) {
+                            Text(
+                                text = uiState.currencyUnit,
+                                style = typography.monoSm,
+                                color = colors.onSurface
+                            )
+                            Icon(
+                                imageVector = PlainIcons.ChevronDown,
+                                contentDescription = "Select currency unit",
+                                tint = colors.mutedText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Monthly Limit Row
+                PlainCard(
+                    contentPadding = PaddingValues(
+                        horizontal = PlainSpacing.lg,
+                        vertical = PlainSpacing.md
+                    ),
+                    onClick = { showLimitDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Monthly Limit",
+                                style = typography.bodyMd,
+                                color = colors.onSurface
+                            )
+                            val subtitle = uiState.monthlyLimit?.let {
+                                AmountFormatter.formatWithCurrency(it, uiState.currencyUnit)
+                            } ?: "No limit set"
+                            Text(
+                                text = subtitle,
+                                style = if (uiState.monthlyLimit != null) typography.monoSm else typography.bodySm,
+                                color = colors.mutedText
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(PlainShapes.full)
+                                .background(colors.background)
+                                .border(1.dp, colors.border, PlainShapes.full)
+                                .padding(horizontal = PlainSpacing.md),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (uiState.monthlyLimit != null) "Edit" else "Set",
+                                style = typography.labelMd,
+                                color = colors.onSurface
+                            )
+                        }
+                    }
+                }
+
+                // Export Records
+                PlainCard(
+                    contentPadding = PaddingValues(PlainSpacing.lg),
+                    onClick = { showExportFormatDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Export Records (.csv / .json)",
+                            style = typography.bodyMd,
+                            color = colors.onSurface
+                        )
+                        Icon(
+                            imageVector = PlainIcons.Export,
+                            contentDescription = "Export records",
+                            tint = colors.mutedText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Import Records
+                PlainCard(
+                    contentPadding = PaddingValues(PlainSpacing.lg),
+                    onClick = {
+                        importLauncher.launch(
+                            arrayOf(
+                                "text/csv",
+                                "text/comma-separated-values",
+                                "application/json",
+                                "text/plain",
+                                "application/octet-stream"
+                            )
+                        )
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Import Records (.csv / .json)",
+                            style = typography.bodyMd,
+                            color = colors.onSurface
+                        )
+                        Icon(
+                            imageVector = PlainIcons.Import,
+                            contentDescription = "Import records",
+                            tint = colors.mutedText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = snackbarMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = PlainSpacing.pageMargin, vertical = PlainSpacing.lg)
+        ) {
+            PlainCard(
+                borderColor = colors.primary,
+                contentPadding = PaddingValues(
+                    horizontal = PlainSpacing.lg,
+                    vertical = PlainSpacing.md
+                ),
+                onClick = viewModel::clearSnackbar
+            ) {
+                Text(
+                    text = snackbarMessage.orEmpty(),
+                    style = typography.monoSm,
+                    color = colors.primary
+                )
+            }
+        }
+    }
+
+    if (showCurrencyPicker) {
+        CurrencyPickerDialog(
+            currentCurrency = uiState.currencyUnit,
+            onDismiss = { showCurrencyPicker = false },
+            onSelect = { selected ->
+                viewModel.setCurrencyUnit(selected)
+                showCurrencyPicker = false
+            }
+        )
+    }
+
+    if (showLimitDialog) {
+        MonthlyLimitDialog(
+            currentLimit = uiState.monthlyLimit,
+            currencyUnit = uiState.currencyUnit,
+            onDismiss = { showLimitDialog = false },
+            onSave = { limit ->
+                viewModel.setMonthlyLimit(limit)
+                showLimitDialog = false
+            },
+            onClear = {
+                viewModel.setMonthlyLimit(null)
+                showLimitDialog = false
+            }
+        )
+    }
+
+    if (showExportFormatDialog) {
+        ExportFormatDialog(
+            selected = pendingExportFormat,
+            onSelectFormat = { pendingExportFormat = it },
+            onDismiss = { showExportFormatDialog = false },
+            onConfirm = { format ->
+                showExportFormatDialog = false
+                when (format) {
+                    ExportFormat.CSV -> exportCsvLauncher.launch("plain-spend-records.csv")
+                    ExportFormat.JSON -> exportJsonLauncher.launch("plain-spend-records.json")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ThemePolarityPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+
+    Box(
+        modifier = Modifier
+            .height(28.dp)
+            .clip(PlainShapes.full)
+            .background(if (selected) colors.surface else Color.Transparent)
+            .then(
+                if (selected) Modifier.border(1.dp, colors.primary, PlainShapes.full)
+                else Modifier
+            )
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = PlainSpacing.md),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = typography.labelMd,
+            color = if (selected) colors.onSurface else colors.mutedText
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CurrencyPickerDialog(
+    currentCurrency: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    var customInput by rememberSaveable(currentCurrency) { mutableStateOf(currentCurrency) }
+
+    PlainFlatDialog(onDismissRequest = onDismiss) {
+        Text(
+            text = "Currency Unit",
+            style = typography.titleMd,
+            color = colors.onSurface
+        )
+        Spacer(modifier = Modifier.height(PlainSpacing.xs))
+        Text(
+            text = "Select a preset or enter a custom code",
+            style = typography.bodySm,
+            color = colors.mutedText
+        )
+
+        Spacer(modifier = Modifier.height(PlainSpacing.md))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
+        ) {
+            PreferencesRepository.COMMON_CURRENCIES.forEach { code ->
+                PlainFilterPill(
+                    label = code,
+                    selected = customInput.trim().equals(code, ignoreCase = true),
+                    onClick = { customInput = code }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(PlainSpacing.md))
+
+        PlainTextField(
+            value = customInput,
+            onValueChange = { raw ->
+                customInput = raw.filter { !it.isWhitespace() }.take(8).uppercase()
+            },
+            placeholder = "Custom code (e.g. MMK, USD)",
+            textStyle = typography.monoMd,
+            onImeAction = {
+                if (customInput.isNotBlank()) {
+                    onSelect(customInput)
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(PlainSpacing.lg))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm, Alignment.End)
+        ) {
+            PlainSecondaryButton(text = "Cancel", onClick = onDismiss)
+            PlainPrimaryButton(
+                text = "Apply",
+                enabled = customInput.isNotBlank(),
+                height = 44.dp,
+                onClick = { onSelect(customInput) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExportFormatDialog(
+    selected: ExportFormat,
+    onSelectFormat: (ExportFormat) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (ExportFormat) -> Unit
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+
+    PlainFlatDialog(onDismissRequest = onDismiss) {
+        Text(
+            text = "Export Format",
+            style = typography.titleMd,
+            color = colors.onSurface
+        )
+        Spacer(modifier = Modifier.height(PlainSpacing.xs))
+        Text(
+            text = "Includes expenses and savings records",
+            style = typography.bodySm,
+            color = colors.mutedText
+        )
+        Spacer(modifier = Modifier.height(PlainSpacing.md))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm)) {
+            PlainFilterPill(
+                label = ".csv",
+                selected = selected == ExportFormat.CSV,
+                onClick = { onSelectFormat(ExportFormat.CSV) }
+            )
+            PlainFilterPill(
+                label = ".json",
+                selected = selected == ExportFormat.JSON,
+                onClick = { onSelectFormat(ExportFormat.JSON) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(PlainSpacing.lg))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm, Alignment.End)
+        ) {
+            PlainSecondaryButton(text = "Cancel", onClick = onDismiss)
+            PlainPrimaryButton(
+                text = "Continue",
+                height = 44.dp,
+                onClick = { onConfirm(selected) }
+            )
+        }
+    }
+}
