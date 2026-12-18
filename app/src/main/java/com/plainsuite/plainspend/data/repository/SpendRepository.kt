@@ -5,9 +5,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.room.withTransaction
 import com.plainsuite.plainspend.data.local.PlainSpendDatabase
+import com.plainsuite.plainspend.data.local.dao.CategoryDao
 import com.plainsuite.plainspend.data.local.dao.ExpenseDao
 import com.plainsuite.plainspend.data.local.dao.SavingsBucketDao
 import com.plainsuite.plainspend.data.local.dao.SavingsTransactionDao
+import com.plainsuite.plainspend.data.local.entity.CategoryEntity
 import com.plainsuite.plainspend.data.local.entity.ExpenseEntity
 import com.plainsuite.plainspend.data.local.entity.SavingsBucketEntity
 import com.plainsuite.plainspend.data.local.entity.SavingsTransactionEntity
@@ -34,8 +36,41 @@ class SpendRepository(
     private val database: PlainSpendDatabase,
     private val expenseDao: ExpenseDao,
     private val savingsBucketDao: SavingsBucketDao,
-    private val savingsTransactionDao: SavingsTransactionDao
+    private val savingsTransactionDao: SavingsTransactionDao,
+    private val categoryDao: CategoryDao
 ) {
+
+    fun observeCategories(): Flow<List<CategoryEntity>> =
+        categoryDao.observeAll()
+
+    suspend fun getCategoriesSnapshot(): List<CategoryEntity> =
+        categoryDao.getAll()
+
+    suspend fun addCategory(rawName: String): CategoryEntity? {
+        val sanitized = rawName.trim().replace(Regex("\\s+"), " ").take(24)
+        if (sanitized.isBlank()) return null
+
+        val existing = categoryDao.getByNameIgnoreCase(sanitized)
+        if (existing != null) return existing
+
+        val defaultMatch = ExpenseCategory.findDefaultOrNull(sanitized)
+        val finalName = defaultMatch?.label ?: sanitized
+        val entity = CategoryEntity(
+            name = finalName,
+            isDefault = defaultMatch != null,
+            createdAt = System.currentTimeMillis()
+        )
+        val insertedId = categoryDao.insert(entity)
+        return if (insertedId > 0L) {
+            entity.copy(id = insertedId)
+        } else {
+            categoryDao.getByNameIgnoreCase(finalName)
+        }
+    }
+
+    suspend fun deleteCustomCategory(id: Long): Boolean {
+        return categoryDao.deleteCustomById(id) > 0
+    }
 
     fun observeExpensesForMonth(yearMonth: YearMonth): Flow<List<ExpenseEntity>> {
         val (startMillis, endMillis) = DateTimeFormatters.monthRangeMillis(yearMonth)
@@ -52,15 +87,16 @@ class SpendRepository(
 
     suspend fun addExpense(
         amount: Double,
-        category: ExpenseCategory,
+        categoryName: String,
         note: String,
         timestamp: Long = System.currentTimeMillis()
     ) {
         if (!amount.isFinite() || amount <= 0.0) return
+        val resolvedCategory = ExpenseCategory.sanitizeLabel(categoryName)
         expenseDao.insert(
             ExpenseEntity(
                 amount = amount,
-                category = category.label,
+                category = resolvedCategory,
                 note = note.trim(),
                 timestamp = timestamp
             )
@@ -70,16 +106,17 @@ class SpendRepository(
     suspend fun updateExpense(
         id: Long,
         amount: Double,
-        category: ExpenseCategory,
+        categoryName: String,
         note: String,
         timestamp: Long
     ) {
         if (!amount.isFinite() || amount <= 0.0) return
+        val resolvedCategory = ExpenseCategory.sanitizeLabel(categoryName)
         expenseDao.update(
             ExpenseEntity(
                 id = id,
                 amount = amount,
-                category = category.label,
+                category = resolvedCategory,
                 note = note.trim(),
                 timestamp = timestamp
             )
@@ -200,6 +237,20 @@ class SpendRepository(
         database.withTransaction {
             if (parsed.expenses.isNotEmpty()) {
                 expenseDao.insertAll(parsed.expenses.map { it.copy(id = 0L) })
+                parsed.expenses
+                    .map { ExpenseCategory.sanitizeLabel(it.category) }
+                    .distinctBy { it.lowercase() }
+                    .forEach { categoryName ->
+                        if (categoryDao.getByNameIgnoreCase(categoryName) == null) {
+                            categoryDao.insert(
+                                CategoryEntity(
+                                    name = categoryName,
+                                    isDefault = ExpenseCategory.findDefaultOrNull(categoryName) != null,
+                                    createdAt = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
             }
 
             val bucketIdMap = mutableMapOf<Long, Long>()

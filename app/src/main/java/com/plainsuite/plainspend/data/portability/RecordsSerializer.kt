@@ -192,7 +192,7 @@ object RecordsSerializer {
                 ExpenseEntity(
                     id = obj.optLong("id", 0L),
                     amount = amount,
-                    category = ExpenseCategory.fromLabel(obj.optString("category", "Misc")).label,
+                    category = ExpenseCategory.sanitizeLabel(obj.optString("category", "Misc")),
                     note = obj.optString("note", "").trim(),
                     timestamp = parseTimestamp(obj.opt("timestamp")?.toString())
                 )
@@ -239,7 +239,7 @@ object RecordsSerializer {
                     expenses += ExpenseEntity(
                         id = row.col("id").toLongOrNull() ?: 0L,
                         amount = amount,
-                        category = ExpenseCategory.fromLabel(row.col("category")).label,
+                        category = ExpenseCategory.sanitizeLabel(row.col("category")),
                         note = row.col("note"),
                         timestamp = parseTimestamp(row.col("timestamp"))
                     )
@@ -282,7 +282,7 @@ object RecordsSerializer {
             val tsRaw = (index["timestamp"] ?: index["date"])?.let { row.getOrNull(it) }?.trim()
             return ExpenseEntity(
                 amount = amount,
-                category = ExpenseCategory.fromLabel(category).label,
+                category = ExpenseCategory.sanitizeLabel(category),
                 note = note,
                 timestamp = parseTimestamp(tsRaw)
             )
@@ -295,7 +295,7 @@ object RecordsSerializer {
             firstAsDouble != null && firstAsDouble > 0.0 && row.size >= 2 -> {
                 ExpenseEntity(
                     amount = firstAsDouble,
-                    category = ExpenseCategory.fromLabel(row.getOrNull(1).orEmpty()).label,
+                    category = ExpenseCategory.sanitizeLabel(row.getOrNull(1).orEmpty()),
                     note = row.getOrNull(2)?.trim().orEmpty(),
                     timestamp = parseTimestamp(row.getOrNull(3)?.trim())
                 )
@@ -303,7 +303,7 @@ object RecordsSerializer {
             secondAsDouble != null && secondAsDouble > 0.0 -> {
                 ExpenseEntity(
                     amount = secondAsDouble,
-                    category = ExpenseCategory.fromLabel(row.getOrNull(2).orEmpty()).label,
+                    category = ExpenseCategory.sanitizeLabel(row.getOrNull(2).orEmpty()),
                     note = row.getOrNull(3)?.trim().orEmpty(),
                     timestamp = parseTimestamp(row.getOrNull(0)?.trim())
                 )

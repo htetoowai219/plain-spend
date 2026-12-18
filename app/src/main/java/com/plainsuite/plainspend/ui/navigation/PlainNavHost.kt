@@ -1,5 +1,8 @@
 package com.plainsuite.plainspend.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,6 +41,7 @@ import com.plainsuite.plainspend.ui.settings.SettingsScreen
 import com.plainsuite.plainspend.ui.settings.SettingsViewModel
 import com.plainsuite.plainspend.ui.spend.SpendScreen
 import com.plainsuite.plainspend.ui.spend.SpendViewModel
+import com.plainsuite.plainspend.ui.theme.PlainMotion
 import com.plainsuite.plainspend.ui.theme.PlainSpacing
 import com.plainsuite.plainspend.ui.theme.PlainTheme
 
@@ -81,13 +85,20 @@ fun PlainNavHost(
         Box(modifier = Modifier.weight(1f)) {
             NavHost(
                 navController = navController,
-                startDestination = PlainRoutes.SPEND
+                startDestination = PlainRoutes.SPEND,
+                enterTransition = { fadeIn(animationSpec = tween(durationMillis = PlainMotion.STATE_CHANGE_MS)) },
+                exitTransition = { fadeOut(animationSpec = tween(durationMillis = PlainMotion.STATE_CHANGE_MS)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(durationMillis = PlainMotion.STATE_CHANGE_MS)) },
+                popExitTransition = { fadeOut(animationSpec = tween(durationMillis = PlainMotion.STATE_CHANGE_MS)) }
             ) {
                 composable(PlainRoutes.SPEND) {
                     val vm: SpendViewModel = viewModel(
                         factory = SpendViewModel.Factory(
                             spendRepository = container.spendRepository,
-                            preferencesRepository = container.preferencesRepository
+                            preferencesRepository = container.preferencesRepository,
+                            secureApiKeyStorage = container.secureApiKeyStorage,
+                            geminiReceiptScanner = container.geminiReceiptScanner,
+                            voiceAudioRecorder = container.voiceAudioRecorder
                         )
                     )
                     SpendScreen(
@@ -120,7 +131,8 @@ fun PlainNavHost(
                     val vm: SettingsViewModel = viewModel(
                         factory = SettingsViewModel.Factory(
                             preferencesRepository = container.preferencesRepository,
-                            spendRepository = container.spendRepository
+                            spendRepository = container.spendRepository,
+                            secureApiKeyStorage = container.secureApiKeyStorage
                         )
                     )
                     SettingsScreen(

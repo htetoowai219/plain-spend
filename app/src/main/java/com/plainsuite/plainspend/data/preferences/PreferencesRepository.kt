@@ -20,6 +20,7 @@ class PreferencesRepository(private val context: Context) {
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         val CURRENCY_UNIT = stringPreferencesKey("currency_unit")
         val MONTHLY_LIMIT = doublePreferencesKey("monthly_limit")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
     }
 
     val isDarkTheme: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -32,6 +33,10 @@ class PreferencesRepository(private val context: Context) {
 
     val monthlyLimit: Flow<Double?> = context.dataStore.data.map { prefs ->
         prefs[Keys.MONTHLY_LIMIT]?.takeIf { it > 0.0 }
+    }
+
+    val geminiModel: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.GEMINI_MODEL]?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_MODEL
     }
 
     suspend fun getIsDarkThemeSnapshot(): Boolean = isDarkTheme.first()
@@ -59,8 +64,17 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setGeminiModel(model: String) {
+        val sanitized = model.trim().ifBlank { DEFAULT_GEMINI_MODEL }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GEMINI_MODEL] = sanitized
+        }
+    }
+
     companion object {
         const val DEFAULT_CURRENCY = "MMK"
         val COMMON_CURRENCIES = listOf("MMK", "USD", "JPY", "EUR", "GBP", "SGD", "THB")
+        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        val GEMINI_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro")
     }
 }

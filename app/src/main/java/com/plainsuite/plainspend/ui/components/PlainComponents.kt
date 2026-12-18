@@ -1,11 +1,22 @@
 package com.plainsuite.plainspend.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,13 +32,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -35,27 +50,41 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -65,6 +94,9 @@ import com.plainsuite.plainspend.ui.theme.PlainShapes
 import com.plainsuite.plainspend.ui.theme.PlainSpacing
 import com.plainsuite.plainspend.ui.theme.PlainTheme
 import com.plainsuite.plainspend.util.AmountFormatter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun PlainTopBar(
@@ -242,6 +274,52 @@ fun PlainFilterPill(
 }
 
 @Composable
+fun PlainDashedFilterPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    val borderColor = colors.border
+
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(PlainShapes.full)
+            .background(colors.background)
+            .drawBehind {
+                val strokePx = 1.dp.toPx()
+                val inset = strokePx / 2f
+                val corner = size.height / 2f
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(inset, inset),
+                    size = androidx.compose.ui.geometry.Size(
+                        width = size.width - strokePx,
+                        height = size.height - strokePx
+                    ),
+                    cornerRadius = CornerRadius(corner, corner),
+                    style = Stroke(
+                        width = strokePx,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    )
+                )
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = PlainSpacing.md),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = typography.labelMd,
+            color = colors.mutedText,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 fun PlainPrimaryButton(
     text: String,
     onClick: () -> Unit,
@@ -340,7 +418,9 @@ fun PlainTextField(
     textStyle: TextStyle = PlainTheme.typography.bodySm,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done,
-    onImeAction: () -> Unit = {}
+    onImeAction: () -> Unit = {},
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null
 ) {
     val colors = PlainTheme.colors
     var isFocused by remember { mutableStateOf(false) }
@@ -350,113 +430,248 @@ fun PlainTextField(
         label = "textFieldBorder"
     )
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .clip(PlainShapes.md)
             .background(colors.background)
             .border(1.dp, borderColor, PlainShapes.md)
-            .padding(horizontal = PlainSpacing.lg),
-        contentAlignment = Alignment.CenterStart
+            .padding(start = PlainSpacing.lg, end = if (trailingIcon != null) PlainSpacing.sm else PlainSpacing.lg),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (value.isEmpty()) {
-            Text(
-                text = placeholder,
-                style = textStyle,
-                color = colors.mutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = textStyle,
+                    color = colors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = textStyle.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                visualTransformation = visualTransformation,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    imeAction = imeAction
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { onImeAction() }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isFocused = it.isFocused }
             )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = textStyle.copy(color = colors.onSurface),
-            cursorBrush = SolidColor(colors.primary),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = keyboardType,
-                imeAction = imeAction
-            ),
-            keyboardActions = KeyboardActions(
-                onDone = { onImeAction() }
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { isFocused = it.isFocused }
-        )
+        if (trailingIcon != null) {
+            trailingIcon()
+        }
     }
 }
 
 @Composable
 fun PlainModalSheet(
     onDismissRequest: () -> Unit,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = PlainTheme.colors
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    val dragOffsetY = remember { Animatable(0f) }
+    var isVisible by remember { mutableStateOf(false) }
+    var isDismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        isVisible = true
+    }
+
+    val triggerDismiss: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch {
+                isVisible = false
+                delay(PlainMotion.SURFACE_EXIT_MS.toLong() + 10L)
+                onDismissRequest()
+            }
+        }
+    }
+
+    val handleDragStop: (Float) -> Unit = { velocity ->
+        if (dragOffsetY.value > dismissThresholdPx || velocity > 900f) {
+            triggerDismiss()
+        } else {
+            scope.launch {
+                dragOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = PlainMotion.STATE_CHANGE_MS,
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            }
+        }
+    }
+
+    val nestedScrollConnection = remember(dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && dragOffsetY.value > 0f && available.y < 0f) {
+                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
+                    val consumedY = next - dragOffsetY.value
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    handleDragStop(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = triggerDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.background.copy(alpha = 0.90f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismissRequest
-                ),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(
-                        androidx.compose.foundation.shape.RoundedCornerShape(
-                            topStart = 16.dp,
-                            topEnd = 16.dp
+            AnimatedVisibility(
+                visible = isVisible,
+                enter = fadeIn(animationSpec = tween(PlainMotion.SCRIM_ENTER_MS)),
+                exit = fadeOut(animationSpec = tween(PlainMotion.SCRIM_EXIT_MS))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.background.copy(alpha = 0.90f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = triggerDismiss
                         )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isVisible,
+                enter = slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(
+                        durationMillis = PlainMotion.SURFACE_ENTER_MS,
+                        easing = FastOutSlowInEasing
                     )
-                    .background(colors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = colors.border,
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                            topStart = 16.dp,
-                            topEnd = 16.dp
+                ),
+                exit = slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(
+                        durationMillis = PlainMotion.SURFACE_EXIT_MS,
+                        easing = FastOutLinearInEasing
+                    )
+                )
+            ) {
+                val sheetShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                val dragModifier = Modifier.draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { delta ->
+                        val next = (dragOffsetY.value + delta).coerceAtLeast(0f)
+                        scope.launch { dragOffsetY.snapTo(next) }
+                    },
+                    onDragStopped = { velocity -> handleDragStop(velocity) }
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(top = PlainSpacing.md)
+                        .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                        .clip(sheetShape)
+                        .background(colors.surface)
+                        .border(width = 1.dp, color = colors.border, shape = sheetShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
                         )
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(
-                        start = PlainSpacing.pageMargin,
-                        end = PlainSpacing.pageMargin,
-                        top = PlainSpacing.md,
-                        bottom = PlainSpacing.xl
-                    ),
-                content = {
+                        .nestedScroll(nestedScrollConnection)
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(
+                            start = PlainSpacing.pageMargin,
+                            end = PlainSpacing.pageMargin,
+                            top = PlainSpacing.sm,
+                            bottom = PlainSpacing.md
+                        )
+                ) {
                     Box(
+                        modifier = dragModifier
+                            .fillMaxWidth()
+                            .padding(vertical = PlainSpacing.xs),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(32.dp)
+                                .height(4.dp)
+                                .clip(PlainShapes.full)
+                                .background(colors.border)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(PlainSpacing.sm))
+
+                    Column(
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(32.dp)
-                            .height(4.dp)
-                            .clip(PlainShapes.full)
-                            .background(colors.border)
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        content = content
                     )
-                    Spacer(modifier = Modifier.height(PlainSpacing.lg))
-                    content()
+
+                    if (footer != null) {
+                        Spacer(modifier = Modifier.height(PlainSpacing.md))
+                        Column(
+                            modifier = dragModifier.fillMaxWidth(),
+                            content = footer
+                        )
+                    }
                 }
-            )
+            }
         }
     }
 }
@@ -522,18 +737,18 @@ fun PlainMonospaceKeypad(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         rows.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { key ->
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(44.dp)
                             .clip(PlainShapes.md)
                             .background(colors.background)
                             .clickable(role = Role.Button) { onKeyPress(key) },
@@ -608,3 +823,6 @@ fun ExpenseCategory.iconVector(): ImageVector = when (this) {
     ExpenseCategory.BILLS -> PlainIcons.Bills
     ExpenseCategory.MISC -> PlainIcons.Misc
 }
+
+fun categoryIconVector(categoryName: String): ImageVector =
+    (ExpenseCategory.findDefaultOrNull(categoryName) ?: ExpenseCategory.MISC).iconVector()

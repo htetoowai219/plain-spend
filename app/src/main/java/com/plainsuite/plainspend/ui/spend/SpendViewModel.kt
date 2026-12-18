@@ -1,17 +1,27 @@
 package com.plainsuite.plainspend.ui.spend
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.plainsuite.plainspend.data.local.entity.CategoryEntity
 import com.plainsuite.plainspend.data.local.entity.ExpenseEntity
 import com.plainsuite.plainspend.data.model.ExpenseCategory
 import com.plainsuite.plainspend.data.preferences.PreferencesRepository
 import com.plainsuite.plainspend.data.repository.SpendRepository
+import com.plainsuite.plainspend.data.scanner.GeminiReceiptScanner
+import com.plainsuite.plainspend.data.scanner.ScannedReceiptResult
+import com.plainsuite.plainspend.data.scanner.VoiceAudioRecorder
+import com.plainsuite.plainspend.data.security.SecureApiKeyStorage
 import com.plainsuite.plainspend.util.DateTimeFormatters
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -25,6 +35,18 @@ data class ExpenseDayGroup(
     val items: List<ExpenseEntity>
 )
 
+data class AiEntryUiState(
+    val isRecordingVoice: Boolean = false,
+    val recordingElapsedSeconds: Int = 0,
+    val processingMessage: String? = null,
+    val errorMessage: String? = null,
+    val lastResult: ScannedReceiptResult? = null,
+    val resultSeq: Long = 0L
+) {
+    val isBusy: Boolean
+        get() = isRecordingVoice || processingMessage != null
+}
+
 data class SpendUiState(
     val monthTitle: String = DateTimeFormatters.formatFullMonthYear(YearMonth.now()),
     val totalSpent: Double = 0.0,
@@ -32,25 +54,52 @@ data class SpendUiState(
     val budgetProgress: Float = 0f,
     val isWarningThreshold: Boolean = false,
     val currencyUnit: String = PreferencesRepository.DEFAULT_CURRENCY,
-    val groupedExpenses: List<ExpenseDayGroup> = emptyList()
+    val groupedExpenses: List<ExpenseDayGroup> = emptyList(),
+    val categories: List<CategoryEntity> = emptyList(),
+    val hasGeminiApiKey: Boolean = false,
+    val geminiModel: String = PreferencesRepository.DEFAULT_GEMINI_MODEL
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpendViewModel(
     private val spendRepository: SpendRepository,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val secureApiKeyStorage: SecureApiKeyStorage,
+    private val geminiReceiptScanner: GeminiReceiptScanner,
+    private val voiceAudioRecorder: VoiceAudioRecorder
 ) : ViewModel() {
 
     private val currentMonth = MutableStateFlow(YearMonth.now())
 
-    val uiState: StateFlow<SpendUiState> = combine(
+    private val baseDataFlow = combine(
         currentMonth,
         currentMonth.flatMapLatest { month -> spendRepository.observeExpensesForMonth(month) },
+        spendRepository.observeCategories()
+    ) { month, expenses, categories ->
+        Triple(month, expenses, categories)
+    }
+
+    private val prefsFlow = combine(
         preferencesRepository.currencyUnit,
-        preferencesRepository.monthlyLimit
-    ) { month, expenses, currency, limit ->
+        preferencesRepository.monthlyLimit,
+        preferencesRepository.geminiModel,
+        secureApiKeyStorage.apiKeyFlow
+    ) { currency, limit, model, apiKey ->
+        SpendPrefsSnapshot(
+            currencyUnit = currency,
+            monthlyLimit = limit,
+            geminiModel = model,
+            hasApiKey = apiKey.isNotBlank()
+        )
+    }
+
+    val uiState: StateFlow<SpendUiState> = combine(baseDataFlow, prefsFlow) { (month, expenses, categories), prefs ->
         val total = expenses.sumOf { it.amount }
-        val ratio = if (limit != null && limit > 0.0) total / limit else 0.0
+        val ratio = if (prefs.monthlyLimit != null && prefs.monthlyLimit > 0.0) {
+            total / prefs.monthlyLimit
+        } else {
+            0.0
+        }
         val today = LocalDate.now()
         val grouped = expenses
             .groupBy { DateTimeFormatters.toLocalDate(it.timestamp) }
@@ -67,17 +116,26 @@ class SpendViewModel(
         SpendUiState(
             monthTitle = DateTimeFormatters.formatFullMonthYear(month),
             totalSpent = total,
-            monthlyLimit = limit,
+            monthlyLimit = prefs.monthlyLimit,
             budgetProgress = ratio.toFloat().coerceIn(0f, 1f),
-            isWarningThreshold = limit != null && limit > 0.0 && ratio >= WARNING_RATIO,
-            currencyUnit = currency,
-            groupedExpenses = grouped
+            isWarningThreshold = prefs.monthlyLimit != null && prefs.monthlyLimit > 0.0 && ratio >= WARNING_RATIO,
+            currencyUnit = prefs.currencyUnit,
+            groupedExpenses = grouped,
+            categories = categories,
+            hasGeminiApiKey = prefs.hasApiKey,
+            geminiModel = prefs.geminiModel
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = SpendUiState()
     )
+
+    private val _aiState = MutableStateFlow(AiEntryUiState())
+    val aiState: StateFlow<AiEntryUiState> = _aiState.asStateFlow()
+
+    private var recordingTimerJob: Job? = null
+    private var activeAiJob: Job? = null
 
     fun refreshCurrentMonth() {
         val now = YearMonth.now()
@@ -86,12 +144,18 @@ class SpendViewModel(
         }
     }
 
-    fun addExpense(amount: Double, category: ExpenseCategory, note: String) {
+    fun addExpense(
+        amount: Double,
+        categoryName: String,
+        note: String,
+        timestamp: Long
+    ) {
         viewModelScope.launch {
             spendRepository.addExpense(
                 amount = amount,
-                category = category,
-                note = note
+                categoryName = categoryName,
+                note = note,
+                timestamp = timestamp
             )
         }
     }
@@ -99,7 +163,7 @@ class SpendViewModel(
     fun updateExpense(
         id: Long,
         amount: Double,
-        category: ExpenseCategory,
+        categoryName: String,
         note: String,
         timestamp: Long
     ) {
@@ -107,7 +171,7 @@ class SpendViewModel(
             spendRepository.updateExpense(
                 id = id,
                 amount = amount,
-                category = category,
+                categoryName = categoryName,
                 note = note,
                 timestamp = timestamp
             )
@@ -126,13 +190,197 @@ class SpendViewModel(
         }
     }
 
+    fun addCustomCategory(name: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            val created = spendRepository.addCategory(name)
+            if (created != null) {
+                onCreated(created.name)
+            }
+        }
+    }
+
+    fun scanReceipt(contentResolver: ContentResolver, imageUri: Uri) {
+        val currentState = uiState.value
+        val apiKey = secureApiKeyStorage.getApiKey()
+        if (apiKey.isBlank()) {
+            _aiState.value = _aiState.value.copy(
+                errorMessage = "Add a Gemini API key in Settings to scan receipts."
+            )
+            return
+        }
+        if (_aiState.value.isBusy) return
+
+        val categoryNames = currentCategoryNames(currentState)
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
+            _aiState.value = _aiState.value.copy(
+                processingMessage = "Reading receipt...",
+                errorMessage = null
+            )
+            runCatching {
+                geminiReceiptScanner.scanReceipt(
+                    contentResolver = contentResolver,
+                    imageUri = imageUri,
+                    apiKey = apiKey,
+                    model = currentState.geminiModel,
+                    availableCategories = categoryNames
+                )
+            }.onSuccess { result ->
+                _aiState.value = _aiState.value.copy(
+                    processingMessage = null,
+                    errorMessage = null,
+                    lastResult = result,
+                    resultSeq = _aiState.value.resultSeq + 1L
+                )
+            }.onFailure { error ->
+                _aiState.value = _aiState.value.copy(
+                    processingMessage = null,
+                    errorMessage = error.message ?: "Could not read receipt."
+                )
+            }
+        }
+    }
+
+    fun toggleVoiceRecording() {
+        if (_aiState.value.isRecordingVoice) {
+            stopVoiceRecordingAndProcess()
+        } else {
+            startVoiceRecording()
+        }
+    }
+
+    private fun startVoiceRecording() {
+        if (_aiState.value.isBusy) return
+        if (!secureApiKeyStorage.hasApiKey()) {
+            _aiState.value = _aiState.value.copy(
+                errorMessage = "Add a Gemini API key in Settings to use voice entry."
+            )
+            return
+        }
+
+        val started = runCatching {
+            voiceAudioRecorder.startRecording()
+        }.onFailure { error ->
+            _aiState.value = _aiState.value.copy(
+                isRecordingVoice = false,
+                recordingElapsedSeconds = 0,
+                errorMessage = error.message ?: "Unable to access microphone."
+            )
+        }.isSuccess
+
+        if (!started) return
+
+        _aiState.value = _aiState.value.copy(
+            isRecordingVoice = true,
+            recordingElapsedSeconds = 0,
+            processingMessage = null,
+            errorMessage = null
+        )
+
+        recordingTimerJob?.cancel()
+        recordingTimerJob = viewModelScope.launch {
+            for (second in 1..VoiceAudioRecorder.MAX_RECORDING_SECONDS) {
+                delay(1_000L)
+                if (!_aiState.value.isRecordingVoice) return@launch
+                _aiState.value = _aiState.value.copy(recordingElapsedSeconds = second)
+            }
+            stopVoiceRecordingAndProcess()
+        }
+    }
+
+    private fun stopVoiceRecordingAndProcess() {
+        if (!_aiState.value.isRecordingVoice) return
+        recordingTimerJob?.cancel()
+        recordingTimerJob = null
+
+        val currentState = uiState.value
+        val apiKey = secureApiKeyStorage.getApiKey()
+        val categoryNames = currentCategoryNames(currentState)
+
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
+            _aiState.value = _aiState.value.copy(
+                isRecordingVoice = false,
+                recordingElapsedSeconds = 0,
+                processingMessage = "Processing voice...",
+                errorMessage = null
+            )
+            runCatching {
+                val base64Mp4 = voiceAudioRecorder.stopAndEncodeBase64()
+                geminiReceiptScanner.extractFromVoice(
+                    base64Mp4 = base64Mp4,
+                    apiKey = apiKey,
+                    model = currentState.geminiModel,
+                    currencyUnit = currentState.currencyUnit,
+                    availableCategories = categoryNames
+                )
+            }.onSuccess { result ->
+                _aiState.value = _aiState.value.copy(
+                    processingMessage = null,
+                    errorMessage = null,
+                    lastResult = result,
+                    resultSeq = _aiState.value.resultSeq + 1L
+                )
+            }.onFailure { error ->
+                _aiState.value = _aiState.value.copy(
+                    processingMessage = null,
+                    errorMessage = error.message ?: "Could not process voice input."
+                )
+            }
+        }
+    }
+
+    fun onVoicePermissionDenied() {
+        _aiState.value = _aiState.value.copy(
+            errorMessage = "Microphone permission is required for voice entry."
+        )
+    }
+
+    fun clearAiError() {
+        _aiState.value = _aiState.value.copy(errorMessage = null)
+    }
+
+    fun resetAiState() {
+        recordingTimerJob?.cancel()
+        recordingTimerJob = null
+        activeAiJob?.cancel()
+        activeAiJob = null
+        voiceAudioRecorder.cancelAndDelete()
+        _aiState.value = AiEntryUiState()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        recordingTimerJob?.cancel()
+        voiceAudioRecorder.cancelAndDelete()
+    }
+
+    private fun currentCategoryNames(state: SpendUiState): List<String> =
+        state.categories.map { it.name }.ifEmpty { ExpenseCategory.entries.map { it.label } }
+
+    private data class SpendPrefsSnapshot(
+        val currencyUnit: String,
+        val monthlyLimit: Double?,
+        val geminiModel: String,
+        val hasApiKey: Boolean
+    )
+
     class Factory(
         private val spendRepository: SpendRepository,
-        private val preferencesRepository: PreferencesRepository
+        private val preferencesRepository: PreferencesRepository,
+        private val secureApiKeyStorage: SecureApiKeyStorage,
+        private val geminiReceiptScanner: GeminiReceiptScanner,
+        private val voiceAudioRecorder: VoiceAudioRecorder
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            SpendViewModel(spendRepository, preferencesRepository) as T
+            SpendViewModel(
+                spendRepository = spendRepository,
+                preferencesRepository = preferencesRepository,
+                secureApiKeyStorage = secureApiKeyStorage,
+                geminiReceiptScanner = geminiReceiptScanner,
+                voiceAudioRecorder = voiceAudioRecorder
+            ) as T
     }
 
     companion object {

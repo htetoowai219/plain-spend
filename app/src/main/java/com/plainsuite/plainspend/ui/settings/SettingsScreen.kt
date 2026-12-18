@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,13 +41,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plainsuite.plainspend.R
+import com.plainsuite.plainspend.data.local.entity.CategoryEntity
 import com.plainsuite.plainspend.data.portability.ExportFormat
 import com.plainsuite.plainspend.data.preferences.PreferencesRepository
 import com.plainsuite.plainspend.ui.components.MonthlyLimitDialog
 import com.plainsuite.plainspend.ui.components.PlainCard
+import com.plainsuite.plainspend.ui.components.PlainDivider
 import com.plainsuite.plainspend.ui.components.PlainFilterPill
 import com.plainsuite.plainspend.ui.components.PlainFlatDialog
 import com.plainsuite.plainspend.ui.components.PlainIconButton
@@ -61,6 +68,7 @@ import com.plainsuite.plainspend.ui.theme.PlainTheme
 import com.plainsuite.plainspend.util.AmountFormatter
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -75,8 +83,12 @@ fun SettingsScreen(
 
     var showCurrencyPicker by rememberSaveable { mutableStateOf(false) }
     var showLimitDialog by rememberSaveable { mutableStateOf(false) }
+    var showCategoriesDialog by rememberSaveable { mutableStateOf(false) }
     var showExportFormatDialog by rememberSaveable { mutableStateOf(false) }
     var pendingExportFormat by rememberSaveable { mutableStateOf(ExportFormat.CSV) }
+
+    var apiKeyInput by rememberSaveable(uiState.geminiApiKey) { mutableStateOf(uiState.geminiApiKey) }
+    var showApiKeyText by rememberSaveable { mutableStateOf(false) }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -162,7 +174,7 @@ fun SettingsScreen(
                                 color = colors.onSurface
                             )
                             Text(
-                                text = "v0.1.0 · Plain Suite",
+                                text = "v0.1.1 · Plain Suite",
                                 style = typography.monoSm,
                                 color = colors.mutedText
                             )
@@ -261,6 +273,109 @@ fun SettingsScreen(
                     }
                 }
 
+                // AI Entry (Receipt & Voice)
+                PlainCard(
+                    contentPadding = PaddingValues(PlainSpacing.lg)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(PlainSpacing.md)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "AI Entry (Receipt & Voice)",
+                                style = typography.bodyMd,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = if (uiState.geminiApiKey.isNotBlank()) "Key active" else "Not set",
+                                style = typography.monoSm,
+                                color = if (uiState.geminiApiKey.isNotBlank()) colors.primary else colors.mutedText
+                            )
+                        }
+
+                        Text(
+                            text = "Optional. Uses your own Gemini API key to pre-fill expenses from receipt photos or voice notes.",
+                            style = typography.bodySm,
+                            color = colors.mutedText
+                        )
+
+                        PlainTextField(
+                            value = apiKeyInput,
+                            onValueChange = { apiKeyInput = it },
+                            placeholder = "Gemini API key",
+                            textStyle = typography.monoMd,
+                            keyboardType = KeyboardType.Password,
+                            visualTransformation = if (showApiKeyText) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                PlainIconButton(
+                                    icon = if (showApiKeyText) PlainIcons.EyeOff else PlainIcons.Eye,
+                                    contentDescription = if (showApiKeyText) "Hide API key" else "Show API key",
+                                    onClick = { showApiKeyText = !showApiKeyText },
+                                    size = 32.dp,
+                                    iconSize = 18.dp
+                                )
+                            },
+                            onImeAction = {
+                                if (apiKeyInput.trim().isNotEmpty()) {
+                                    viewModel.saveGeminiApiKey(apiKeyInput)
+                                }
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm, Alignment.End)
+                        ) {
+                            if (uiState.geminiApiKey.isNotBlank() || apiKeyInput.isNotEmpty()) {
+                                PlainSecondaryButton(
+                                    text = "Clear",
+                                    height = 40.dp,
+                                    onClick = {
+                                        apiKeyInput = ""
+                                        viewModel.clearGeminiApiKey()
+                                    }
+                                )
+                            }
+                            PlainPrimaryButton(
+                                text = "Save",
+                                enabled = apiKeyInput.trim().isNotEmpty() &&
+                                    apiKeyInput.trim() != uiState.geminiApiKey,
+                                height = 40.dp,
+                                onClick = { viewModel.saveGeminiApiKey(apiKeyInput) }
+                            )
+                        }
+
+                        PlainDivider()
+
+                        Column(verticalArrangement = Arrangement.spacedBy(PlainSpacing.sm)) {
+                            Text(
+                                text = "Model",
+                                style = typography.labelSm,
+                                color = colors.mutedText
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
+                            ) {
+                                PreferencesRepository.GEMINI_MODELS.forEach { model ->
+                                    PlainFilterPill(
+                                        label = model,
+                                        selected = uiState.geminiModel == model,
+                                        onClick = { viewModel.setGeminiModel(model) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Monthly Limit Row
                 PlainCard(
                     contentPadding = PaddingValues(
@@ -300,6 +415,55 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = if (uiState.monthlyLimit != null) "Edit" else "Set",
+                                style = typography.labelMd,
+                                color = colors.onSurface
+                            )
+                        }
+                    }
+                }
+
+                // Categories Row
+                val defaultCount = uiState.categories.count { it.isDefault }
+                val customCount = uiState.categories.count { !it.isDefault }
+                PlainCard(
+                    contentPadding = PaddingValues(
+                        horizontal = PlainSpacing.lg,
+                        vertical = PlainSpacing.md
+                    ),
+                    onClick = { showCategoriesDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Categories",
+                                style = typography.bodyMd,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = if (customCount > 0) {
+                                    "$defaultCount default · $customCount custom"
+                                } else {
+                                    "$defaultCount default"
+                                },
+                                style = typography.monoSm,
+                                color = colors.mutedText
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(PlainShapes.full)
+                                .background(colors.background)
+                                .border(1.dp, colors.border, PlainShapes.full)
+                                .padding(horizontal = PlainSpacing.md),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Manage",
                                 style = typography.labelMd,
                                 color = colors.onSurface
                             )
@@ -419,6 +583,15 @@ fun SettingsScreen(
         )
     }
 
+    if (showCategoriesDialog) {
+        ManageCategoriesDialog(
+            categories = uiState.categories,
+            onDismiss = { showCategoriesDialog = false },
+            onAddCategory = viewModel::addCategory,
+            onDeleteCategory = viewModel::deleteCustomCategory
+        )
+    }
+
     if (showExportFormatDialog) {
         ExportFormatDialog(
             selected = pendingExportFormat,
@@ -432,6 +605,118 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ManageCategoriesDialog(
+    categories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onAddCategory: (String) -> Unit,
+    onDeleteCategory: (CategoryEntity) -> Unit
+) {
+    val colors = PlainTheme.colors
+    val typography = PlainTheme.typography
+    var newCategoryInput by rememberSaveable { mutableStateOf("") }
+    val trimmed = newCategoryInput.trim().replace(Regex("\\s+"), " ")
+    val canAdd = trimmed.isNotEmpty()
+
+    PlainFlatDialog(onDismissRequest = onDismiss) {
+        Text(
+            text = "Categories",
+            style = typography.titleMd,
+            color = colors.onSurface
+        )
+        Spacer(modifier = Modifier.height(PlainSpacing.xs))
+        Text(
+            text = "Default categories stay protected. Custom categories can be removed without affecting past expenses.",
+            style = typography.bodySm,
+            color = colors.mutedText
+        )
+
+        Spacer(modifier = Modifier.height(PlainSpacing.md))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlainTextField(
+                value = newCategoryInput,
+                onValueChange = { newCategoryInput = it.take(24) },
+                placeholder = "New category name",
+                modifier = Modifier.weight(1f),
+                onImeAction = {
+                    if (canAdd) {
+                        onAddCategory(trimmed)
+                        newCategoryInput = ""
+                    }
+                }
+            )
+            PlainPrimaryButton(
+                text = "Add",
+                enabled = canAdd,
+                height = 44.dp,
+                onClick = {
+                    onAddCategory(trimmed)
+                    newCategoryInput = ""
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(PlainSpacing.md))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 260.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            PlainDivider()
+            categories.forEach { category ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = PlainSpacing.sm),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = category.name,
+                        style = typography.bodyMd,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (category.isDefault) {
+                        Text(
+                            text = "Default",
+                            style = typography.monoSm,
+                            color = colors.mutedText
+                        )
+                    } else {
+                        PlainIconButton(
+                            icon = PlainIcons.Trash,
+                            contentDescription = "Delete ${category.name}",
+                            onClick = { onDeleteCategory(category) },
+                            size = 32.dp,
+                            iconSize = 18.dp
+                        )
+                    }
+                }
+                PlainDivider()
+            }
+        }
+
+        Spacer(modifier = Modifier.height(PlainSpacing.md))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            PlainSecondaryButton(text = "Done", onClick = onDismiss)
+        }
     }
 }
 

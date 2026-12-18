@@ -70,4 +70,25 @@ class RecordsSerializerCsvTest {
         assertEquals("Food", parsed.expenses[0].category)
         assertEquals("Market greens, tofu", parsed.expenses[1].note)
     }
+
+    @Test
+    fun csvRoundTrip_preservesCustomCategoryNames() {
+        val backup = RecordsBackup(
+            expenses = listOf(
+                ExpenseEntity(
+                    id = 2L,
+                    amount = 18000.0,
+                    category = "Books",
+                    note = "Design handbook",
+                    timestamp = 1797571200000L
+                )
+            ),
+            savingsBuckets = emptyList(),
+            savingsTransactions = emptyList()
+        )
+        val csv = RecordsSerializer.toCsv(backup)
+        val parsed = RecordsSerializer.parse(csv, "plain-spend-records.csv")
+        assertEquals(1, parsed.expenses.size)
+        assertEquals("Books", parsed.expenses.first().category)
+    }
 }

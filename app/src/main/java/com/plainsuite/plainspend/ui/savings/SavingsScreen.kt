@@ -346,11 +346,21 @@ private fun NewBucketSheet(
     val parsedTarget = rawTarget.toDoubleOrNull() ?: 0.0
     val canCreate = name.isNotBlank() && parsedTarget > 0.0
 
-    PlainModalSheet(onDismissRequest = onDismiss) {
+    PlainModalSheet(
+        onDismissRequest = onDismiss,
+        footer = {
+            PlainPrimaryButton(
+                text = "Create Bucket",
+                enabled = canCreate,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onCreate(name, parsedTarget) }
+            )
+        }
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(PlainSpacing.lg)
+            verticalArrangement = Arrangement.spacedBy(PlainSpacing.md)
         ) {
             Text(
                 text = "New Bucket",
@@ -386,13 +396,6 @@ private fun NewBucketSheet(
                     rawTarget = AmountFormatter.appendKeypadKey(rawTarget, key)
                 }
             )
-
-            PlainPrimaryButton(
-                text = "Create Bucket",
-                enabled = canCreate,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onCreate(name, parsedTarget) }
-            )
         }
     }
 }
@@ -411,11 +414,21 @@ private fun AdjustBucketSheet(
     val parsedAmount = rawAmount.toDoubleOrNull() ?: 0.0
     val canConfirm = parsedAmount > 0.0 && (isDeposit || bucket.currentAmount > 0.0)
 
-    PlainModalSheet(onDismissRequest = onDismiss) {
+    PlainModalSheet(
+        onDismissRequest = onDismiss,
+        footer = {
+            PlainPrimaryButton(
+                text = if (isDeposit) "Deposit" else "Withdraw",
+                enabled = canConfirm,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onConfirm(parsedAmount) }
+            )
+        }
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(PlainSpacing.lg)
+            verticalArrangement = Arrangement.spacedBy(PlainSpacing.md)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -454,13 +467,6 @@ private fun AdjustBucketSheet(
                 onKeyPress = { key ->
                     rawAmount = AmountFormatter.appendKeypadKey(rawAmount, key)
                 }
-            )
-
-            PlainPrimaryButton(
-                text = if (isDeposit) "Deposit" else "Withdraw",
-                enabled = canConfirm,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onConfirm(parsedAmount) }
             )
         }
     }

@@ -40,6 +40,9 @@ object PlainShapes {
 object PlainMotion {
     const val STATE_CHANGE_MS = 100
     const val SURFACE_ENTER_MS = 180
+    const val SURFACE_EXIT_MS = 150
+    const val SCRIM_ENTER_MS = 140
+    const val SCRIM_EXIT_MS = 120
 }
 
 object PlainTheme {

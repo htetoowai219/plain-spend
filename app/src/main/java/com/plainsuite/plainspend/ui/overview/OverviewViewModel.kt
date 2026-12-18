@@ -18,7 +18,7 @@ import java.time.YearMonth
 import kotlin.math.roundToInt
 
 data class CategoryBreakdownItem(
-    val category: ExpenseCategory,
+    val categoryName: String,
     val amount: Double,
     val percentage: Int,
     val fraction: Float
@@ -52,12 +52,14 @@ class OverviewViewModel(
             emptyList()
         } else {
             expenses
-                .groupBy { ExpenseCategory.fromLabel(it.category) }
-                .map { (category, items) ->
+                .groupBy { ExpenseCategory.sanitizeLabel(it.category).lowercase() }
+                .values
+                .map { items ->
+                    val displayName = ExpenseCategory.sanitizeLabel(items.first().category)
                     val sum = items.sumOf { it.amount }
                     val fraction = (sum / totalSpent).toFloat().coerceIn(0f, 1f)
                     CategoryBreakdownItem(
-                        category = category,
+                        categoryName = displayName,
                         amount = sum,
                         percentage = (fraction * 100f).roundToInt(),
                         fraction = fraction

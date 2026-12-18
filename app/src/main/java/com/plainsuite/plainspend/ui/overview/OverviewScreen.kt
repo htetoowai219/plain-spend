@@ -228,7 +228,7 @@ private fun CategoryBreakdownRow(
             verticalAlignment = Alignment.Bottom
         ) {
             Text(
-                text = item.category.label,
+                text = item.categoryName,
                 style = typography.bodyMd,
                 color = colors.onSurface
             )

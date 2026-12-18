@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,7 +47,7 @@ import com.plainsuite.plainspend.ui.components.PlainPrimaryButton
 import com.plainsuite.plainspend.ui.components.PlainProgressBar
 import com.plainsuite.plainspend.ui.components.PlainSecondaryButton
 import com.plainsuite.plainspend.ui.components.PlainTopBar
-import com.plainsuite.plainspend.ui.components.iconVector
+import com.plainsuite.plainspend.ui.components.categoryIconVector
 import com.plainsuite.plainspend.ui.theme.PlainSpacing
 import com.plainsuite.plainspend.ui.theme.PlainTheme
 import com.plainsuite.plainspend.util.AmountFormatter
@@ -57,7 +58,9 @@ fun SpendScreen(
     onNavigateSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val aiState by viewModel.aiState.collectAsStateWithLifecycle()
     val colors = PlainTheme.colors
     val typography = PlainTheme.typography
 
@@ -151,7 +154,10 @@ fun SpendScreen(
         }
 
         PlainFab(
-            onClick = { showQuickAdd = true },
+            onClick = {
+                viewModel.resetAiState()
+                showQuickAdd = true
+            },
             contentDescription = "Add expense",
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -162,9 +168,22 @@ fun SpendScreen(
     if (showQuickAdd) {
         QuickAddExpenseSheet(
             currencyUnit = uiState.currencyUnit,
-            onDismiss = { showQuickAdd = false },
-            onSave = { amount, category, note ->
-                viewModel.addExpense(amount, category, note)
+            categories = uiState.categories,
+            hasGeminiApiKey = uiState.hasGeminiApiKey,
+            aiState = aiState,
+            onDismiss = {
+                viewModel.resetAiState()
+                showQuickAdd = false
+            },
+            onAddCategory = viewModel::addCustomCategory,
+            onScanReceiptUri = { uri -> viewModel.scanReceipt(context.contentResolver, uri) },
+            onToggleVoiceRecording = viewModel::toggleVoiceRecording,
+            onVoicePermissionDenied = viewModel::onVoicePermissionDenied,
+            onClearAiError = viewModel::clearAiError,
+            onDisposeSheet = viewModel::resetAiState,
+            onSave = { amount, categoryName, note, timestamp ->
+                viewModel.addExpense(amount, categoryName, note, timestamp)
+                viewModel.resetAiState()
                 showQuickAdd = false
             }
         )
@@ -173,20 +192,34 @@ fun SpendScreen(
     editingExpense?.let { expense ->
         QuickAddExpenseSheet(
             currencyUnit = uiState.currencyUnit,
+            categories = uiState.categories,
+            hasGeminiApiKey = uiState.hasGeminiApiKey,
+            aiState = aiState,
             initialExpense = expense,
-            onDismiss = { editingExpense = null },
-            onSave = { amount, category, note ->
+            onDismiss = {
+                viewModel.resetAiState()
+                editingExpense = null
+            },
+            onAddCategory = viewModel::addCustomCategory,
+            onScanReceiptUri = { uri -> viewModel.scanReceipt(context.contentResolver, uri) },
+            onToggleVoiceRecording = viewModel::toggleVoiceRecording,
+            onVoicePermissionDenied = viewModel::onVoicePermissionDenied,
+            onClearAiError = viewModel::clearAiError,
+            onDisposeSheet = viewModel::resetAiState,
+            onSave = { amount, categoryName, note, timestamp ->
                 viewModel.updateExpense(
                     id = expense.id,
                     amount = amount,
-                    category = category,
+                    categoryName = categoryName,
                     note = note,
-                    timestamp = expense.timestamp
+                    timestamp = timestamp
                 )
+                viewModel.resetAiState()
                 editingExpense = null
             },
             onDelete = {
                 viewModel.deleteExpense(expense.id)
+                viewModel.resetAiState()
                 editingExpense = null
             }
         )
@@ -300,7 +333,7 @@ private fun ExpenseDayGroupSection(
         )
         PlainDivider()
         group.items.forEach { expense ->
-            val category = ExpenseCategory.fromLabel(expense.category)
+            val categoryLabel = ExpenseCategory.sanitizeLabel(expense.category)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -320,14 +353,14 @@ private fun ExpenseDayGroupSection(
                     horizontalArrangement = Arrangement.spacedBy(PlainSpacing.md)
                 ) {
                     Icon(
-                        imageVector = category.iconVector(),
+                        imageVector = categoryIconVector(categoryLabel),
                         contentDescription = null,
                         tint = colors.mutedText,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = category.label,
+                            text = categoryLabel,
                             style = typography.bodyMd,
                             color = colors.onBackground,
                             maxLines = 1,
