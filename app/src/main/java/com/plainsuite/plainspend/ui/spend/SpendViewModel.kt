@@ -9,9 +9,14 @@ import com.plainsuite.plainspend.data.local.entity.CategoryEntity
 import com.plainsuite.plainspend.data.local.entity.ExpenseEntity
 import com.plainsuite.plainspend.data.model.ExpenseCategory
 import com.plainsuite.plainspend.data.preferences.PreferencesRepository
+import com.plainsuite.plainspend.data.preferences.SmartEntryMode
 import com.plainsuite.plainspend.data.repository.SpendRepository
+import com.plainsuite.plainspend.data.scanner.ExpenseExtractor
+import com.plainsuite.plainspend.data.scanner.ExtractedExpense
+import com.plainsuite.plainspend.data.scanner.GeminiExpenseExtractor
 import com.plainsuite.plainspend.data.scanner.GeminiReceiptScanner
-import com.plainsuite.plainspend.data.scanner.ScannedReceiptResult
+import com.plainsuite.plainspend.data.scanner.OnDeviceExpenseExtractor
+import com.plainsuite.plainspend.data.scanner.OnDeviceSpeechController
 import com.plainsuite.plainspend.data.scanner.VoiceAudioRecorder
 import com.plainsuite.plainspend.data.security.SecureApiKeyStorage
 import com.plainsuite.plainspend.util.DateTimeFormatters
@@ -40,7 +45,7 @@ data class AiEntryUiState(
     val recordingElapsedSeconds: Int = 0,
     val processingMessage: String? = null,
     val errorMessage: String? = null,
-    val lastResult: ScannedReceiptResult? = null,
+    val lastResult: ExtractedExpense? = null,
     val resultSeq: Long = 0L
 ) {
     val isBusy: Boolean
@@ -56,9 +61,14 @@ data class SpendUiState(
     val currencyUnit: String = PreferencesRepository.DEFAULT_CURRENCY,
     val groupedExpenses: List<ExpenseDayGroup> = emptyList(),
     val categories: List<CategoryEntity> = emptyList(),
+    val smartEntryMode: SmartEntryMode = SmartEntryMode.OFF,
     val hasGeminiApiKey: Boolean = false,
     val geminiModel: String = PreferencesRepository.DEFAULT_GEMINI_MODEL
-)
+) {
+    val showAiEntryButtons: Boolean
+        get() = smartEntryMode == SmartEntryMode.ON_DEVICE ||
+            (smartEntryMode == SmartEntryMode.GEMINI && hasGeminiApiKey)
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpendViewModel(
@@ -66,7 +76,9 @@ class SpendViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val secureApiKeyStorage: SecureApiKeyStorage,
     private val geminiReceiptScanner: GeminiReceiptScanner,
-    private val voiceAudioRecorder: VoiceAudioRecorder
+    private val voiceAudioRecorder: VoiceAudioRecorder,
+    private val onDeviceExpenseExtractor: OnDeviceExpenseExtractor,
+    private val onDeviceSpeechController: OnDeviceSpeechController
 ) : ViewModel() {
 
     private val currentMonth = MutableStateFlow(YearMonth.now())
@@ -83,13 +95,16 @@ class SpendViewModel(
         preferencesRepository.currencyUnit,
         preferencesRepository.monthlyLimit,
         preferencesRepository.geminiModel,
+        preferencesRepository.storedSmartEntryMode,
         secureApiKeyStorage.apiKeyFlow
-    ) { currency, limit, model, apiKey ->
+    ) { currency, limit, model, storedMode, apiKey ->
+        val hasApiKey = apiKey.isNotBlank()
         SpendPrefsSnapshot(
             currencyUnit = currency,
             monthlyLimit = limit,
             geminiModel = model,
-            hasApiKey = apiKey.isNotBlank()
+            smartEntryMode = PreferencesRepository.resolveEffectiveSmartEntryMode(storedMode, hasApiKey),
+            hasApiKey = hasApiKey
         )
     }
 
@@ -122,6 +137,7 @@ class SpendViewModel(
             currencyUnit = prefs.currencyUnit,
             groupedExpenses = grouped,
             categories = categories,
+            smartEntryMode = prefs.smartEntryMode,
             hasGeminiApiKey = prefs.hasApiKey,
             geminiModel = prefs.geminiModel
         )
@@ -201,16 +217,26 @@ class SpendViewModel(
 
     fun scanReceipt(contentResolver: ContentResolver, imageUri: Uri) {
         val currentState = uiState.value
-        val apiKey = secureApiKeyStorage.getApiKey()
-        if (apiKey.isBlank()) {
-            _aiState.value = _aiState.value.copy(
-                errorMessage = "Add a Gemini API key in Settings to scan receipts."
-            )
-            return
-        }
-        if (_aiState.value.isBusy) return
+        val mode = currentState.smartEntryMode
+        if (mode == SmartEntryMode.OFF) return
 
+        val extractor: ExpenseExtractor = when (mode) {
+            SmartEntryMode.ON_DEVICE -> onDeviceExpenseExtractor
+            SmartEntryMode.GEMINI -> {
+                if (!secureApiKeyStorage.hasApiKey()) {
+                    _aiState.value = _aiState.value.copy(
+                        errorMessage = "Add a Gemini API key in Settings to scan receipts."
+                    )
+                    return
+                }
+                createGeminiExtractor(contentResolver)
+            }
+            SmartEntryMode.OFF -> return
+        }
+
+        if (_aiState.value.isBusy) return
         val categoryNames = currentCategoryNames(currentState)
+
         activeAiJob?.cancel()
         activeAiJob = viewModelScope.launch {
             _aiState.value = _aiState.value.copy(
@@ -218,11 +244,8 @@ class SpendViewModel(
                 errorMessage = null
             )
             runCatching {
-                geminiReceiptScanner.scanReceipt(
-                    contentResolver = contentResolver,
+                extractor.extractFromReceipt(
                     imageUri = imageUri,
-                    apiKey = apiKey,
-                    model = currentState.geminiModel,
                     availableCategories = categoryNames
                 )
             }.onSuccess { result ->
@@ -241,15 +264,100 @@ class SpendViewModel(
         }
     }
 
-    fun toggleVoiceRecording() {
-        if (_aiState.value.isRecordingVoice) {
-            stopVoiceRecordingAndProcess()
-        } else {
-            startVoiceRecording()
+    fun toggleVoiceRecording(contentResolver: ContentResolver) {
+        when (uiState.value.smartEntryMode) {
+            SmartEntryMode.OFF -> return
+            SmartEntryMode.ON_DEVICE -> toggleOnDeviceVoice()
+            SmartEntryMode.GEMINI -> toggleGeminiVoice(contentResolver)
         }
     }
 
-    private fun startVoiceRecording() {
+    private fun toggleOnDeviceVoice() {
+        if (_aiState.value.isRecordingVoice) {
+            recordingTimerJob?.cancel()
+            recordingTimerJob = null
+            _aiState.value = _aiState.value.copy(
+                isRecordingVoice = false,
+                recordingElapsedSeconds = 0,
+                processingMessage = "Processing voice..."
+            )
+            onDeviceSpeechController.stopListening()
+            return
+        }
+
+        if (_aiState.value.isBusy) return
+        if (!onDeviceSpeechController.isSupported()) {
+            _aiState.value = _aiState.value.copy(
+                errorMessage = "On-device voice not supported on this phone"
+            )
+            return
+        }
+
+        val categoryNames = currentCategoryNames(uiState.value)
+        _aiState.value = _aiState.value.copy(
+            isRecordingVoice = true,
+            recordingElapsedSeconds = 0,
+            processingMessage = null,
+            errorMessage = null
+        )
+
+        onDeviceSpeechController.startListening(
+            onReady = {
+                startRecordingTimer {
+                    if (_aiState.value.isRecordingVoice) {
+                        toggleOnDeviceVoice()
+                    }
+                }
+            },
+            onPartialTranscript = { _ -> },
+            onFinalTranscript = { transcript ->
+                recordingTimerJob?.cancel()
+                recordingTimerJob = null
+                runCatching {
+                    onDeviceExpenseExtractor.parseVoiceTranscript(
+                        transcript = transcript,
+                        availableCategories = categoryNames
+                    )
+                }.onSuccess { result ->
+                    _aiState.value = _aiState.value.copy(
+                        isRecordingVoice = false,
+                        recordingElapsedSeconds = 0,
+                        processingMessage = null,
+                        errorMessage = null,
+                        lastResult = result,
+                        resultSeq = _aiState.value.resultSeq + 1L
+                    )
+                }.onFailure { error ->
+                    _aiState.value = _aiState.value.copy(
+                        isRecordingVoice = false,
+                        recordingElapsedSeconds = 0,
+                        processingMessage = null,
+                        errorMessage = error.message ?: "Could not parse voice expense."
+                    )
+                }
+            },
+            onError = { message ->
+                recordingTimerJob?.cancel()
+                recordingTimerJob = null
+                _aiState.value = _aiState.value.copy(
+                    isRecordingVoice = false,
+                    recordingElapsedSeconds = 0,
+                    processingMessage = null,
+                    errorMessage = message
+                )
+            }
+        )
+    }
+
+    private fun toggleGeminiVoice(contentResolver: ContentResolver) {
+        if (_aiState.value.isRecordingVoice) {
+            stopGeminiVoiceAndProcess(contentResolver)
+        } else {
+            startGeminiVoice(contentResolver)
+        }
+    }
+
+    private fun startGeminiVoice(contentResolver: ContentResolver) {
         if (_aiState.value.isBusy) return
         if (!secureApiKeyStorage.hasApiKey()) {
             _aiState.value = _aiState.value.copy(
@@ -277,25 +385,19 @@ class SpendViewModel(
             errorMessage = null
         )
 
-        recordingTimerJob?.cancel()
-        recordingTimerJob = viewModelScope.launch {
-            for (second in 1..VoiceAudioRecorder.MAX_RECORDING_SECONDS) {
-                delay(1_000L)
-                if (!_aiState.value.isRecordingVoice) return@launch
-                _aiState.value = _aiState.value.copy(recordingElapsedSeconds = second)
-            }
-            stopVoiceRecordingAndProcess()
+        startRecordingTimer {
+            stopGeminiVoiceAndProcess(contentResolver)
         }
     }
 
-    private fun stopVoiceRecordingAndProcess() {
+    private fun stopGeminiVoiceAndProcess(contentResolver: ContentResolver) {
         if (!_aiState.value.isRecordingVoice) return
         recordingTimerJob?.cancel()
         recordingTimerJob = null
 
         val currentState = uiState.value
-        val apiKey = secureApiKeyStorage.getApiKey()
         val categoryNames = currentCategoryNames(currentState)
+        val geminiExtractor = createGeminiExtractor(contentResolver)
 
         activeAiJob?.cancel()
         activeAiJob = viewModelScope.launch {
@@ -307,11 +409,8 @@ class SpendViewModel(
             )
             runCatching {
                 val base64Mp4 = voiceAudioRecorder.stopAndEncodeBase64()
-                geminiReceiptScanner.extractFromVoice(
+                geminiExtractor.extractFromVoiceAudio(
                     base64Mp4 = base64Mp4,
-                    apiKey = apiKey,
-                    model = currentState.geminiModel,
-                    currencyUnit = currentState.currencyUnit,
                     availableCategories = categoryNames
                 )
             }.onSuccess { result ->
@@ -330,6 +429,29 @@ class SpendViewModel(
         }
     }
 
+    private fun startRecordingTimer(onTimeout: () -> Unit) {
+        recordingTimerJob?.cancel()
+        recordingTimerJob = viewModelScope.launch {
+            for (second in 1..VoiceAudioRecorder.MAX_RECORDING_SECONDS) {
+                delay(1_000L)
+                if (!_aiState.value.isRecordingVoice) return@launch
+                _aiState.value = _aiState.value.copy(recordingElapsedSeconds = second)
+            }
+            onTimeout()
+        }
+    }
+
+    private fun createGeminiExtractor(contentResolver: ContentResolver): GeminiExpenseExtractor {
+        return GeminiExpenseExtractor(
+            contentResolver = contentResolver,
+            scanner = geminiReceiptScanner,
+            apiKeyProvider = { secureApiKeyStorage.getApiKey() },
+            modelProvider = { uiState.value.geminiModel },
+            currencyUnitProvider = { uiState.value.currencyUnit },
+            onModelResolved = { resolved -> preferencesRepository.setGeminiModel(resolved) }
+        )
+    }
+
     fun onVoicePermissionDenied() {
         _aiState.value = _aiState.value.copy(
             errorMessage = "Microphone permission is required for voice entry."
@@ -346,6 +468,7 @@ class SpendViewModel(
         activeAiJob?.cancel()
         activeAiJob = null
         voiceAudioRecorder.cancelAndDelete()
+        onDeviceSpeechController.destroy()
         _aiState.value = AiEntryUiState()
     }
 
@@ -353,6 +476,7 @@ class SpendViewModel(
         super.onCleared()
         recordingTimerJob?.cancel()
         voiceAudioRecorder.cancelAndDelete()
+        onDeviceSpeechController.destroy()
     }
 
     private fun currentCategoryNames(state: SpendUiState): List<String> =
@@ -362,6 +486,7 @@ class SpendViewModel(
         val currencyUnit: String,
         val monthlyLimit: Double?,
         val geminiModel: String,
+        val smartEntryMode: SmartEntryMode,
         val hasApiKey: Boolean
     )
 
@@ -370,7 +495,9 @@ class SpendViewModel(
         private val preferencesRepository: PreferencesRepository,
         private val secureApiKeyStorage: SecureApiKeyStorage,
         private val geminiReceiptScanner: GeminiReceiptScanner,
-        private val voiceAudioRecorder: VoiceAudioRecorder
+        private val voiceAudioRecorder: VoiceAudioRecorder,
+        private val onDeviceExpenseExtractor: OnDeviceExpenseExtractor,
+        private val onDeviceSpeechController: OnDeviceSpeechController
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -379,7 +506,9 @@ class SpendViewModel(
                 preferencesRepository = preferencesRepository,
                 secureApiKeyStorage = secureApiKeyStorage,
                 geminiReceiptScanner = geminiReceiptScanner,
-                voiceAudioRecorder = voiceAudioRecorder
+                voiceAudioRecorder = voiceAudioRecorder,
+                onDeviceExpenseExtractor = onDeviceExpenseExtractor,
+                onDeviceSpeechController = onDeviceSpeechController
             ) as T
     }
 

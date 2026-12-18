@@ -50,7 +50,9 @@ import androidx.core.content.FileProvider
 import com.plainsuite.plainspend.data.local.entity.CategoryEntity
 import com.plainsuite.plainspend.data.local.entity.ExpenseEntity
 import com.plainsuite.plainspend.data.model.ExpenseCategory
+import com.plainsuite.plainspend.data.preferences.SmartEntryMode
 import com.plainsuite.plainspend.data.scanner.VoiceAudioRecorder
+import com.plainsuite.plainspend.ui.components.FormattedRawAmountText
 import com.plainsuite.plainspend.ui.components.PlainDashedFilterPill
 import com.plainsuite.plainspend.ui.components.PlainFilterPill
 import com.plainsuite.plainspend.ui.components.PlainFlatDialog
@@ -73,7 +75,8 @@ import java.time.LocalDate
 fun QuickAddExpenseSheet(
     currencyUnit: String,
     categories: List<CategoryEntity>,
-    hasGeminiApiKey: Boolean,
+    showAiEntryButtons: Boolean,
+    smartEntryMode: SmartEntryMode,
     aiState: AiEntryUiState,
     initialExpense: ExpenseEntity? = null,
     onDismiss: () -> Unit,
@@ -235,7 +238,7 @@ fun QuickAddExpenseSheet(
                     onClick = { showDatePicker = true }
                 )
 
-                if (hasGeminiApiKey) {
+                if (showAiEntryButtons) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically
@@ -292,27 +295,19 @@ fun QuickAddExpenseSheet(
                 )
             }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = AmountFormatter.formatRawKeypadInput(rawAmount),
-                    style = typography.monoHeroMobile,
-                    color = colors.onSurface,
-                    maxLines = 1
-                )
-                Text(
-                    text = currencyUnit,
-                    style = typography.monoSm,
-                    color = colors.mutedText
-                )
-            }
+            FormattedRawAmountText(
+                rawAmount = rawAmount,
+                currencyUnit = currencyUnit,
+                numberStyle = typography.monoHeroMobile,
+                unitStyle = typography.monoSm,
+                numberColor = colors.onSurface,
+                unitColor = colors.mutedText
+            )
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(PlainSpacing.sm, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(PlainSpacing.sm)
             ) {
                 categoryNames.forEach { categoryName ->
                     PlainFilterPill(
@@ -371,6 +366,7 @@ fun QuickAddExpenseSheet(
 
     if (showScanSourceDialog) {
         ScanSourceDialog(
+            modeLabel = smartEntryMode.label,
             onDismiss = { showScanSourceDialog = false },
             onTakePhoto = {
                 showScanSourceDialog = false
@@ -660,6 +656,7 @@ private fun AddCategoryDialog(
 
 @Composable
 private fun ScanSourceDialog(
+    modeLabel: String,
     onDismiss: () -> Unit,
     onTakePhoto: () -> Unit,
     onChooseGallery: () -> Unit
@@ -675,7 +672,7 @@ private fun ScanSourceDialog(
         )
         Spacer(modifier = Modifier.height(PlainSpacing.xs))
         Text(
-            text = "Pre-fill expense details using Gemini",
+            text = "Pre-fill expense details ($modeLabel)",
             style = typography.bodySm,
             color = colors.mutedText
         )

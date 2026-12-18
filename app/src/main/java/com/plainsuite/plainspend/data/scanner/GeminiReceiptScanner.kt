@@ -3,6 +3,7 @@ package com.plainsuite.plainspend.data.scanner
 import android.content.ContentResolver
 import android.net.Uri
 import com.plainsuite.plainspend.data.model.ExpenseCategory
+import com.plainsuite.plainspend.data.preferences.PreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -14,21 +15,49 @@ import java.net.URL
 import java.net.UnknownHostException
 import java.time.LocalDate
 
-data class ScannedReceiptResult(
-    val amount: Double,
-    val category: String,
-    val date: LocalDate?,
-    val note: String
-)
+typealias ScannedReceiptResult = ExtractedExpense
 
 class GeminiReceiptScanner {
+
+    suspend fun fetchAvailableModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext emptyList()
+
+        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+        val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("x-goog-api-key", cleanKey)
+        }
+
+        val responseCode: Int
+        val responseBody: String
+        try {
+            responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+            responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        } catch (_: IOException) {
+            return@withContext emptyList()
+        } finally {
+            connection.disconnect()
+        }
+
+        if (responseCode !in 200..299) return@withContext emptyList()
+        parseAvailableModels(responseBody)
+    }
 
     suspend fun scanReceipt(
         contentResolver: ContentResolver,
         imageUri: Uri,
         apiKey: String,
         model: String,
-        availableCategories: List<String>
+        availableCategories: List<String>,
+        onModelResolved: (suspend (String) -> Unit)? = null
     ): ScannedReceiptResult = withContext(Dispatchers.IO) {
         val base64Jpeg = ReceiptImageProcessor.encodeToBase64Jpeg(contentResolver, imageUri)
         val categoryChoices = availableCategories.ifEmpty {
@@ -52,7 +81,8 @@ class GeminiReceiptScanner {
             base64Data = base64Jpeg,
             prompt = prompt,
             availableCategories = categoryChoices,
-            unreadableMessage = "Could not read receipt."
+            unreadableMessage = "Could not read receipt.",
+            onModelResolved = onModelResolved
         )
     }
 
@@ -62,7 +92,8 @@ class GeminiReceiptScanner {
         model: String,
         currencyUnit: String,
         availableCategories: List<String>,
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = LocalDate.now(),
+        onModelResolved: (suspend (String) -> Unit)? = null
     ): ScannedReceiptResult = withContext(Dispatchers.IO) {
         val categoryChoices = availableCategories.ifEmpty {
             ExpenseCategory.entries.map { it.label }
@@ -90,11 +121,12 @@ class GeminiReceiptScanner {
             prompt = prompt,
             availableCategories = categoryChoices,
             today = today,
-            unreadableMessage = "Could not understand voice expense."
+            unreadableMessage = "Could not understand voice expense.",
+            onModelResolved = onModelResolved
         )
     }
 
-    private fun executeStructuredExtract(
+    private suspend fun executeStructuredExtract(
         apiKey: String,
         model: String,
         mimeType: String,
@@ -102,77 +134,109 @@ class GeminiReceiptScanner {
         prompt: String,
         availableCategories: List<String>,
         today: LocalDate = LocalDate.now(),
-        unreadableMessage: String
+        unreadableMessage: String,
+        onModelResolved: (suspend (String) -> Unit)?
     ): ScannedReceiptResult {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             error("No Gemini API key configured.")
         }
 
-        val cleanModel = model.trim().ifBlank { "gemini-2.5-flash" }
+        val requestedModel = model.trim().ifBlank { PreferencesRepository.DEFAULT_GEMINI_MODEL }
         val requestPayload = buildRequestBody(
             mimeType = mimeType,
             base64Data = base64Data,
             prompt = prompt
         )
 
+        val firstAttempt = postGenerateContent(cleanKey, requestedModel, requestPayload)
+        if (firstAttempt.code in 200..299) {
+            return parseSuccessResponse(
+                responseBody = firstAttempt.body,
+                availableCategories = availableCategories,
+                today = today,
+                unreadableMessage = unreadableMessage
+            )
+        }
+
+        val firstErrorMsg = extractApiErrorMessage(firstAttempt.body)
+        if (isModelUnavailableError(firstAttempt.code, firstErrorMsg) || firstAttempt.code == 429) {
+            val liveModels = fetchAvailableModels(cleanKey)
+            val fallbackModel = pickBestFallbackModel(
+                availableModels = liveModels,
+                excludedModel = requestedModel
+            )
+            if (fallbackModel != null) {
+                val retryAttempt = postGenerateContent(cleanKey, fallbackModel, requestPayload)
+                if (retryAttempt.code in 200..299) {
+                    onModelResolved?.invoke(fallbackModel)
+                    return parseSuccessResponse(
+                        responseBody = retryAttempt.body,
+                        availableCategories = availableCategories,
+                        today = today,
+                        unreadableMessage = unreadableMessage
+                    )
+                }
+                val retryErrorMsg = extractApiErrorMessage(retryAttempt.body)
+                throwApiError(retryAttempt.code, retryErrorMsg)
+            }
+        }
+
+        throwApiError(firstAttempt.code, firstErrorMsg)
+    }
+
+    private data class HttpResult(val code: Int, val body: String)
+
+    private fun postGenerateContent(
+        apiKey: String,
+        model: String,
+        requestPayload: String
+    ): HttpResult {
         val endpoint = URL(
-            "https://generativelanguage.googleapis.com/v1beta/models/${Uri.encode(cleanModel)}:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/${Uri.encode(model)}:generateContent"
         )
         val connection = (endpoint.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 30_000
+            readTimeout = 45_000
             doInput = true
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("x-goog-api-key", cleanKey)
+            setRequestProperty("x-goog-api-key", apiKey)
         }
 
-        val responseCode: Int
-        val responseBody: String
-        try {
+        return try {
             connection.outputStream.use { out ->
                 out.write(requestPayload.toByteArray(Charsets.UTF_8))
             }
-            responseCode = connection.responseCode
-            val stream = if (responseCode in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
-            responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        } catch (e: UnknownHostException) {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            HttpResult(code, body)
+        } catch (_: UnknownHostException) {
             error("Offline or unable to reach Gemini API.")
-        } catch (e: SocketTimeoutException) {
+        } catch (_: SocketTimeoutException) {
             error("Request timed out. Please try again.")
-        } catch (e: IOException) {
+        } catch (_: IOException) {
             error("Network error while contacting Gemini API.")
         } finally {
             connection.disconnect()
         }
+    }
 
-        if (responseCode !in 200..299) {
-            val apiError = extractApiErrorMessage(responseBody)
-            when (responseCode) {
-                400, 401, 403 -> {
-                    val lower = apiError.lowercase()
-                    if (lower.contains("api key") || responseCode == 401 || responseCode == 403) {
-                        error("Invalid Gemini API key. Check Settings.")
-                    }
-                    error(apiError.ifBlank { "Request rejected (HTTP $responseCode)." })
+    private fun throwApiError(responseCode: Int, apiError: String): Nothing {
+        when (responseCode) {
+            400, 401, 403 -> {
+                val lower = apiError.lowercase()
+                if (lower.contains("api key") || responseCode == 401 || responseCode == 403) {
+                    error("Invalid Gemini API key. Check Settings.")
                 }
-                429 -> error("Gemini rate limit reached. Try again shortly.")
-                else -> error(apiError.ifBlank { "Gemini API error (HTTP $responseCode)." })
+                error(apiError.ifBlank { "Request rejected (HTTP $responseCode)." })
             }
+            404 -> error(apiError.ifBlank { "Selected Gemini model is unavailable. Pick another in Settings." })
+            429 -> error("Gemini rate limit reached. Try again shortly.")
+            else -> error(apiError.ifBlank { "Gemini API error (HTTP $responseCode)." })
         }
-
-        return parseSuccessResponse(
-            responseBody = responseBody,
-            availableCategories = availableCategories,
-            today = today,
-            unreadableMessage = unreadableMessage
-        )
     }
 
     private fun buildRequestBody(
@@ -267,6 +331,44 @@ class GeminiReceiptScanner {
         }.getOrDefault("")
     }
 
+    private fun parseAvailableModels(responseBody: String): List<String> {
+        val root = runCatching { JSONObject(responseBody) }.getOrNull() ?: return emptyList()
+        val array = root.optJSONArray("models") ?: return emptyList()
+        val candidates = buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                var supportsGenerate = false
+                for (m in 0 until methods.length()) {
+                    if (methods.optString(m) == "generateContent") {
+                        supportsGenerate = true
+                        break
+                    }
+                }
+                if (!supportsGenerate) continue
+
+                val id = obj.optString("name").removePrefix("models/").trim()
+                val lower = id.lowercase()
+                if (!lower.startsWith("gemini-")) continue
+                if (
+                    lower.contains("tts") ||
+                    lower.contains("image") ||
+                    lower.contains("embedding") ||
+                    lower.contains("robotics") ||
+                    lower.contains("computer-use") ||
+                    lower.contains("deep-research") ||
+                    lower.contains("customtools") ||
+                    lower.contains("omni") ||
+                    lower.contains("live")
+                ) {
+                    continue
+                }
+                add(id)
+            }
+        }
+        return prioritizeModels(candidates)
+    }
+
     private fun parseSuccessResponse(
         responseBody: String,
         availableCategories: List<String>,
@@ -349,6 +451,36 @@ class GeminiReceiptScanner {
             return availableCategories.firstOrNull {
                 it.equals(ExpenseCategory.MISC.label, ignoreCase = true)
             } ?: ExpenseCategory.MISC.label
+        }
+
+        fun isModelUnavailableError(httpCode: Int, message: String): Boolean {
+            if (httpCode == 404) return true
+            val lower = message.lowercase()
+            return lower.contains("no longer available") ||
+                lower.contains("not found") ||
+                lower.contains("deprecated")
+        }
+
+        fun prioritizeModels(models: List<String>): List<String> {
+            return models
+                .distinct()
+                .sortedWith(
+                    compareByDescending<String> { it.contains("flash", ignoreCase = true) }
+                        .thenByDescending { !it.contains("omni", ignoreCase = true) }
+                        .thenByDescending { !it.contains("latest", ignoreCase = true) }
+                        .thenByDescending { !it.contains("preview", ignoreCase = true) }
+                        .thenByDescending { !it.contains("lite", ignoreCase = true) }
+                        .thenByDescending { !it.contains("2.5", ignoreCase = true) && !it.contains("2.0", ignoreCase = true) }
+                        .thenByDescending { it }
+                )
+        }
+
+        fun pickBestFallbackModel(
+            availableModels: List<String>,
+            excludedModel: String
+        ): String? {
+            return prioritizeModels(availableModels)
+                .firstOrNull { !it.equals(excludedModel, ignoreCase = true) }
         }
     }
 }

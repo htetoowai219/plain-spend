@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plainsuite.plainspend.data.local.entity.SavingsBucketEntity
 import com.plainsuite.plainspend.ui.components.FormattedCurrencyText
+import com.plainsuite.plainspend.ui.components.FormattedRawAmountText
 import com.plainsuite.plainspend.ui.components.PlainCard
 import com.plainsuite.plainspend.ui.components.PlainDivider
 import com.plainsuite.plainspend.ui.components.PlainFlatDialog
@@ -376,18 +377,20 @@ private fun NewBucketSheet(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(PlainSpacing.xs)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Target Amount ($currencyUnit)",
+                    text = "Target Amount",
                     style = typography.labelSm,
                     color = colors.mutedText
                 )
-                Text(
-                    text = AmountFormatter.formatRawKeypadInput(rawTarget),
-                    style = typography.monoHeroMobile,
-                    color = colors.onSurface,
-                    maxLines = 1
+                FormattedRawAmountText(
+                    rawAmount = rawTarget,
+                    currencyUnit = currencyUnit,
+                    numberStyle = typography.monoHeroMobile,
+                    unitStyle = typography.monoSm,
+                    numberColor = colors.onSurface,
+                    unitColor = colors.mutedText
                 )
             }
 
@@ -446,22 +449,14 @@ private fun AdjustBucketSheet(
                 )
             }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(PlainSpacing.xs)
-            ) {
-                Text(
-                    text = AmountFormatter.formatRawKeypadInput(rawAmount),
-                    style = typography.monoHeroMobile,
-                    color = if (isDeposit) colors.primary else colors.onSurface,
-                    maxLines = 1
-                )
-                Text(
-                    text = currencyUnit,
-                    style = typography.monoSm,
-                    color = colors.mutedText
-                )
-            }
+            FormattedRawAmountText(
+                rawAmount = rawAmount,
+                currencyUnit = currencyUnit,
+                numberStyle = typography.monoHeroMobile,
+                unitStyle = typography.monoSm,
+                numberColor = if (isDeposit) colors.primary else colors.onSurface,
+                unitColor = colors.mutedText
+            )
 
             PlainMonospaceKeypad(
                 onKeyPress = { key ->

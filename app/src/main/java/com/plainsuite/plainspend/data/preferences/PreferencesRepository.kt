@@ -14,6 +14,17 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "plain_spend_prefs")
 
+enum class SmartEntryMode(val storageKey: String, val label: String) {
+    OFF("off", "Off"),
+    ON_DEVICE("on_device", "On-Device"),
+    GEMINI("gemini", "Gemini");
+
+    companion object {
+        fun fromStorageKey(raw: String?): SmartEntryMode? =
+            entries.firstOrNull { it.storageKey.equals(raw?.trim(), ignoreCase = true) }
+    }
+}
+
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
@@ -21,6 +32,7 @@ class PreferencesRepository(private val context: Context) {
         val CURRENCY_UNIT = stringPreferencesKey("currency_unit")
         val MONTHLY_LIMIT = doublePreferencesKey("monthly_limit")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val SMART_ENTRY_MODE = stringPreferencesKey("smart_entry_mode")
     }
 
     val isDarkTheme: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -37,6 +49,10 @@ class PreferencesRepository(private val context: Context) {
 
     val geminiModel: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[Keys.GEMINI_MODEL]?.takeIf { it.isNotBlank() } ?: DEFAULT_GEMINI_MODEL
+    }
+
+    val storedSmartEntryMode: Flow<SmartEntryMode?> = context.dataStore.data.map { prefs ->
+        SmartEntryMode.fromStorageKey(prefs[Keys.SMART_ENTRY_MODE])
     }
 
     suspend fun getIsDarkThemeSnapshot(): Boolean = isDarkTheme.first()
@@ -71,10 +87,25 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setSmartEntryMode(mode: SmartEntryMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SMART_ENTRY_MODE] = mode.storageKey
+        }
+    }
+
     companion object {
         const val DEFAULT_CURRENCY = "MMK"
         val COMMON_CURRENCIES = listOf("MMK", "USD", "JPY", "EUR", "GBP", "SGD", "THB")
-        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-        val GEMINI_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro")
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+        val GEMINI_MODELS = listOf(
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-flash-latest"
+        )
+
+        fun resolveEffectiveSmartEntryMode(
+            storedMode: SmartEntryMode?,
+            hasSavedApiKey: Boolean
+        ): SmartEntryMode = storedMode ?: if (hasSavedApiKey) SmartEntryMode.GEMINI else SmartEntryMode.OFF
     }
 }

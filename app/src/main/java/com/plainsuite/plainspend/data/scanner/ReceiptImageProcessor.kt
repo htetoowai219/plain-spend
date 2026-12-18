@@ -24,9 +24,13 @@ object ReceiptImageProcessor {
         val orientation = readExifOrientation(contentResolver, uri)
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { stream ->
+        val openedForBounds = contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: error("Unable to open receipt image")
+            true
+        } ?: false
+        if (!openedForBounds) {
+            error("Unable to open receipt image")
+        }
 
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             error("Unsupported image format")

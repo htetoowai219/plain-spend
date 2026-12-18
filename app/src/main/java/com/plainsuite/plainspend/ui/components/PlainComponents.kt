@@ -1,5 +1,8 @@
 package com.plainsuite.plainspend.ui.components
 
+import android.os.Build
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -37,6 +40,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -51,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +79,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -88,6 +95,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.plainsuite.plainspend.data.model.ExpenseCategory
 import com.plainsuite.plainspend.ui.theme.PlainMotion
 import com.plainsuite.plainspend.ui.theme.PlainShapes
@@ -565,6 +574,30 @@ fun PlainModalSheet(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                @Suppress("DEPRECATION")
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.attributes = window.attributes.apply {
+                        fitInsetsTypes = 0
+                    }
+                }
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                insetsController.isAppearanceLightStatusBars = !colors.isDark
+                insetsController.isAppearanceLightNavigationBars = !colors.isDark
+            }
+        }
+
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter
@@ -588,6 +621,12 @@ fun PlainModalSheet(
 
             AnimatedVisibility(
                 visible = isVisible,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .wrapContentHeight()
+                    .statusBarsPadding(),
                 enter = slideInVertically(
                     initialOffsetY = { it },
                     animationSpec = tween(
@@ -616,8 +655,8 @@ fun PlainModalSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = PlainSpacing.md)
+                        .wrapContentHeight()
+                        .padding(top = PlainSpacing.sm)
                         .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
                         .clip(sheetShape)
                         .background(colors.surface)
@@ -631,10 +670,8 @@ fun PlainModalSheet(
                         .navigationBarsPadding()
                         .imePadding()
                         .padding(
-                            start = PlainSpacing.pageMargin,
-                            end = PlainSpacing.pageMargin,
-                            top = PlainSpacing.sm,
-                            bottom = PlainSpacing.md
+                            horizontal = PlainSpacing.pageMargin,
+                            vertical = PlainSpacing.md
                         )
                 ) {
                     Box(
@@ -689,6 +726,30 @@ fun PlainFlatDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                @Suppress("DEPRECATION")
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.attributes = window.attributes.apply {
+                        fitInsetsTypes = 0
+                    }
+                }
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                insetsController.isAppearanceLightStatusBars = !colors.isDark
+                insetsController.isAppearanceLightNavigationBars = !colors.isDark
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -698,11 +759,15 @@ fun PlainFlatDialog(
                     indication = null,
                     onClick = onDismissRequest
                 )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(PlainSpacing.pageMargin),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
+                    .widthIn(max = 460.dp)
                     .fillMaxWidth()
                     .clip(PlainShapes.lg)
                     .background(colors.surface)
@@ -787,11 +852,56 @@ fun FormattedCurrencyText(
     prefix: String = ""
 ) {
     val formatted = remember(amount) { AmountFormatter.formatNumber(amount) }
-    val annotated = remember(prefix, formatted, currencyUnit, numberColor, unitColor) {
+    CurrencyValueText(
+        formattedValue = formatted,
+        currencyUnit = currencyUnit,
+        numberStyle = numberStyle,
+        unitStyle = unitStyle,
+        numberColor = numberColor,
+        unitColor = unitColor,
+        modifier = modifier,
+        prefix = prefix
+    )
+}
+
+@Composable
+fun FormattedRawAmountText(
+    rawAmount: String,
+    currencyUnit: String,
+    numberStyle: TextStyle,
+    unitStyle: TextStyle,
+    numberColor: Color = PlainTheme.colors.onSurface,
+    unitColor: Color = PlainTheme.colors.mutedText,
+    modifier: Modifier = Modifier
+) {
+    val formatted = remember(rawAmount) { AmountFormatter.formatRawKeypadInput(rawAmount) }
+    CurrencyValueText(
+        formattedValue = formatted,
+        currencyUnit = currencyUnit,
+        numberStyle = numberStyle,
+        unitStyle = unitStyle,
+        numberColor = numberColor,
+        unitColor = unitColor,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun CurrencyValueText(
+    formattedValue: String,
+    currencyUnit: String,
+    numberStyle: TextStyle,
+    unitStyle: TextStyle,
+    numberColor: Color,
+    unitColor: Color,
+    modifier: Modifier = Modifier,
+    prefix: String = ""
+) {
+    val annotated = remember(prefix, formattedValue, currencyUnit, numberColor, unitColor, unitStyle) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = numberColor)) {
                 append(prefix)
-                append(formatted)
+                append(formattedValue)
             }
             append(" ")
             withStyle(

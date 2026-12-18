@@ -98,7 +98,9 @@ fun PlainNavHost(
                             preferencesRepository = container.preferencesRepository,
                             secureApiKeyStorage = container.secureApiKeyStorage,
                             geminiReceiptScanner = container.geminiReceiptScanner,
-                            voiceAudioRecorder = container.voiceAudioRecorder
+                            voiceAudioRecorder = container.voiceAudioRecorder,
+                            onDeviceExpenseExtractor = container.onDeviceExpenseExtractor,
+                            onDeviceSpeechController = container.onDeviceSpeechController
                         )
                     )
                     SpendScreen(
@@ -132,7 +134,8 @@ fun PlainNavHost(
                         factory = SettingsViewModel.Factory(
                             preferencesRepository = container.preferencesRepository,
                             spendRepository = container.spendRepository,
-                            secureApiKeyStorage = container.secureApiKeyStorage
+                            secureApiKeyStorage = container.secureApiKeyStorage,
+                            geminiReceiptScanner = container.geminiReceiptScanner
                         )
                     )
                     SettingsScreen(

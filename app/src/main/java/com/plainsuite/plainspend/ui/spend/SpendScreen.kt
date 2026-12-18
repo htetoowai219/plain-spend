@@ -169,7 +169,8 @@ fun SpendScreen(
         QuickAddExpenseSheet(
             currencyUnit = uiState.currencyUnit,
             categories = uiState.categories,
-            hasGeminiApiKey = uiState.hasGeminiApiKey,
+            showAiEntryButtons = uiState.showAiEntryButtons,
+            smartEntryMode = uiState.smartEntryMode,
             aiState = aiState,
             onDismiss = {
                 viewModel.resetAiState()
@@ -177,7 +178,7 @@ fun SpendScreen(
             },
             onAddCategory = viewModel::addCustomCategory,
             onScanReceiptUri = { uri -> viewModel.scanReceipt(context.contentResolver, uri) },
-            onToggleVoiceRecording = viewModel::toggleVoiceRecording,
+            onToggleVoiceRecording = { viewModel.toggleVoiceRecording(context.contentResolver) },
             onVoicePermissionDenied = viewModel::onVoicePermissionDenied,
             onClearAiError = viewModel::clearAiError,
             onDisposeSheet = viewModel::resetAiState,
@@ -193,7 +194,8 @@ fun SpendScreen(
         QuickAddExpenseSheet(
             currencyUnit = uiState.currencyUnit,
             categories = uiState.categories,
-            hasGeminiApiKey = uiState.hasGeminiApiKey,
+            showAiEntryButtons = uiState.showAiEntryButtons,
+            smartEntryMode = uiState.smartEntryMode,
             aiState = aiState,
             initialExpense = expense,
             onDismiss = {
@@ -202,7 +204,7 @@ fun SpendScreen(
             },
             onAddCategory = viewModel::addCustomCategory,
             onScanReceiptUri = { uri -> viewModel.scanReceipt(context.contentResolver, uri) },
-            onToggleVoiceRecording = viewModel::toggleVoiceRecording,
+            onToggleVoiceRecording = { viewModel.toggleVoiceRecording(context.contentResolver) },
             onVoicePermissionDenied = viewModel::onVoicePermissionDenied,
             onClearAiError = viewModel::clearAiError,
             onDisposeSheet = viewModel::resetAiState,

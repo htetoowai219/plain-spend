@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.plainsuite.plainspend.data.local.entity.CategoryEntity
 import com.plainsuite.plainspend.data.portability.ExportFormat
 import com.plainsuite.plainspend.data.preferences.PreferencesRepository
+import com.plainsuite.plainspend.data.preferences.SmartEntryMode
 import com.plainsuite.plainspend.data.repository.SpendRepository
+import com.plainsuite.plainspend.data.scanner.GeminiReceiptScanner
 import com.plainsuite.plainspend.data.security.SecureApiKeyStorage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,43 +25,57 @@ data class SettingsUiState(
     val currencyUnit: String = PreferencesRepository.DEFAULT_CURRENCY,
     val monthlyLimit: Double? = null,
     val categories: List<CategoryEntity> = emptyList(),
+    val smartEntryMode: SmartEntryMode = SmartEntryMode.OFF,
     val geminiApiKey: String = "",
-    val geminiModel: String = PreferencesRepository.DEFAULT_GEMINI_MODEL
+    val geminiModel: String = PreferencesRepository.DEFAULT_GEMINI_MODEL,
+    val availableModels: List<String> = PreferencesRepository.GEMINI_MODELS
 )
 
 class SettingsViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val spendRepository: SpendRepository,
-    private val secureApiKeyStorage: SecureApiKeyStorage
+    private val secureApiKeyStorage: SecureApiKeyStorage,
+    private val geminiReceiptScanner: GeminiReceiptScanner
 ) : ViewModel() {
+
+    private val _liveModels = MutableStateFlow<List<String>>(emptyList())
 
     private val corePrefsFlow = combine(
         preferencesRepository.isDarkTheme,
         preferencesRepository.currencyUnit,
-        preferencesRepository.monthlyLimit
-    ) { isDark, currency, limit ->
-        Triple(isDark, currency, limit)
+        preferencesRepository.monthlyLimit,
+        preferencesRepository.storedSmartEntryMode
+    ) { isDark, currency, limit, storedMode ->
+        CorePrefsSnapshot(isDark, currency, limit, storedMode)
     }
 
     private val aiPrefsFlow = combine(
         secureApiKeyStorage.apiKeyFlow,
         preferencesRepository.geminiModel,
-        spendRepository.observeCategories()
-    ) { apiKey, model, categories ->
-        Triple(apiKey, model, categories)
+        spendRepository.observeCategories(),
+        _liveModels
+    ) { apiKey, model, categories, liveModels ->
+        AiSettingsSnapshot(apiKey, model, categories, liveModels)
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         corePrefsFlow,
         aiPrefsFlow
-    ) { (isDark, currency, limit), (apiKey, model, categories) ->
+    ) { core, ai ->
+        val models = ai.liveModels.ifEmpty { PreferencesRepository.GEMINI_MODELS }.take(6)
+        val effectiveMode = PreferencesRepository.resolveEffectiveSmartEntryMode(
+            storedMode = core.storedMode,
+            hasSavedApiKey = ai.apiKey.isNotBlank()
+        )
         SettingsUiState(
-            isDarkTheme = isDark,
-            currencyUnit = currency,
-            monthlyLimit = limit,
-            categories = categories,
-            geminiApiKey = apiKey,
-            geminiModel = model
+            isDarkTheme = core.isDarkTheme,
+            currencyUnit = core.currencyUnit,
+            monthlyLimit = core.monthlyLimit,
+            categories = ai.categories,
+            smartEntryMode = effectiveMode,
+            geminiApiKey = ai.apiKey,
+            geminiModel = ai.model,
+            availableModels = models
         )
     }.stateIn(
         scope = viewModelScope,
@@ -69,6 +85,13 @@ class SettingsViewModel(
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    init {
+        val currentKey = secureApiKeyStorage.getApiKey()
+        if (currentKey.isNotBlank()) {
+            refreshAvailableModels(currentKey)
+        }
+    }
 
     fun setDarkTheme(isDark: Boolean) {
         viewModelScope.launch {
@@ -88,6 +111,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setSmartEntryMode(mode: SmartEntryMode) {
+        viewModelScope.launch {
+            preferencesRepository.setSmartEntryMode(mode)
+        }
+    }
+
     fun saveGeminiApiKey(rawKey: String) {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
@@ -96,11 +125,27 @@ class SettingsViewModel(
         }
         secureApiKeyStorage.saveApiKey(trimmed)
         _snackbarMessage.value = "Gemini API key saved"
+        refreshAvailableModels(trimmed)
     }
 
     fun clearGeminiApiKey() {
         secureApiKeyStorage.clearApiKey()
+        _liveModels.value = emptyList()
         _snackbarMessage.value = "Gemini API key cleared"
+    }
+
+    fun refreshAvailableModels(apiKey: String = secureApiKeyStorage.getApiKey()) {
+        if (apiKey.isBlank()) return
+        viewModelScope.launch {
+            val fetched = geminiReceiptScanner.fetchAvailableModels(apiKey)
+            if (fetched.isNotEmpty()) {
+                _liveModels.value = fetched
+                val currentModel = uiState.value.geminiModel
+                if (fetched.none { it.equals(currentModel, ignoreCase = true) }) {
+                    preferencesRepository.setGeminiModel(fetched.first())
+                }
+            }
+        }
     }
 
     fun setGeminiModel(model: String) {
@@ -167,17 +212,33 @@ class SettingsViewModel(
         _snackbarMessage.value = null
     }
 
+    private data class CorePrefsSnapshot(
+        val isDarkTheme: Boolean,
+        val currencyUnit: String,
+        val monthlyLimit: Double?,
+        val storedMode: SmartEntryMode?
+    )
+
+    private data class AiSettingsSnapshot(
+        val apiKey: String,
+        val model: String,
+        val categories: List<CategoryEntity>,
+        val liveModels: List<String>
+    )
+
     class Factory(
         private val preferencesRepository: PreferencesRepository,
         private val spendRepository: SpendRepository,
-        private val secureApiKeyStorage: SecureApiKeyStorage
+        private val secureApiKeyStorage: SecureApiKeyStorage,
+        private val geminiReceiptScanner: GeminiReceiptScanner
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             SettingsViewModel(
                 preferencesRepository = preferencesRepository,
                 spendRepository = spendRepository,
-                secureApiKeyStorage = secureApiKeyStorage
+                secureApiKeyStorage = secureApiKeyStorage,
+                geminiReceiptScanner = geminiReceiptScanner
             ) as T
     }
 }
